@@ -12,7 +12,8 @@ const betaFields="user_id,discord,created_at,status";
 function showApplication(data) {
   const previousStatus=ownAppStatus;ownAppStatus=data?.status??null;renderOwnLicense();
   if(previousStatus!==ownAppStatus){resetBetaRelease();if(ownLoaded&&currentUser)void refreshOwnLicense();if(currentUser)void refreshNotices();}
-  q("beta-form").hidden=!!data;
+  q("beta-form").hidden=true;
+  q("beta-paused").hidden=!!data;
   q("application").hidden=!data;
   if(data){const status=betaStatus(data.status);q("contact").textContent="Discord: "+data.discord;q("application-status").textContent=betaLabels[status];q("application-status").dataset.status=status;q("application-detail").textContent=betaDetails[status];}
   else {q("contact").textContent="";q("application-detail").textContent="";q("application-result").textContent="";q("beta-form").reset();}
@@ -138,18 +139,7 @@ q("profile-form").addEventListener("submit",async e=>{
   finally{btn.disabled=false;}
 });
 q("logout").addEventListener("click",async()=>{if(!client)return;try{check(await client.auth.signOut());await load(null);}catch{message("Не удалось выйти. Попробуйте позже.",true);}});
-q("beta-form").addEventListener("submit",async e=>{
-  e.preventDefault(); if(!client||!currentUser)return;
-  const discord=q("discord").value.trim();
-  if(!/^[a-zA-Z0-9_.]{2,32}$/.test(discord)||!q("consent").checked){message("Укажите Discord и подтвердите согласие.",true);return;}
-  const g=generation,btn=e.currentTarget.querySelector("button");btn.disabled=true;
-  try {
-    const result=await client.from("beta_applications").insert({user_id:currentUser.id,discord,consent:true});
-    if(result.error&&result.error.code!=="23505")throw result.error;
-    const data=check(await client.from("beta_applications").select(betaFields).eq("user_id",currentUser.id).single());
-    if(g===generation){showApplication(data);message("Заявка сохранена.");if(isAdmin)refreshAdmin();}
-  }catch{if(g===generation)message("Не удалось сохранить заявку. Попробуйте позже.",true);}finally{btn.disabled=false;}
-});
+q("beta-form").addEventListener("submit",e=>{e.preventDefault();message("Приём новых заявок приостановлен.",true);});
 q("cancel").addEventListener("click",async()=>{
   if(!client||!currentUser)return;
   const g=generation,btn=q("cancel");btn.disabled=true;
@@ -505,7 +495,7 @@ function noticeRows(app,license,release){
   const rows=[status==="approved"?["Заявка одобрена","Следи за доступностью лицензии и тестовой сборки.","approved"]:
     status==="rejected"?["Заявка не одобрена","Следи за следующими этапами проекта.","rejected"]:
     status==="pending"?["Заявка на рассмотрении","Решение появится в личном кабинете.","pending"]:
-    ["Заявка не подана","Предварительная запись доступна в разделе бета-тестирования.","pending"]];
+    ["Заявка не подана","Приём новых заявок временно приостановлен.","pending"]];
   if(license?.blocked===true)rows.push(["Лицензия заблокирована","При необходимости обратись в поддержку.","rejected"]);
   else if(status==="approved"&&!license)rows.push(["Лицензия ожидает выдачи","Дождись решения команды.","pending"]);
   else if(status==="approved"&&license?.blocked===false)rows.push(["Лицензия выдана",license.activated_at?"Устройство зарегистрировано.":"Привязка устройства ещё не выполнена.","approved"]);
