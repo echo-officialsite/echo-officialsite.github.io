@@ -10,6 +10,7 @@ let adminPage=0,adminRequest=0,adminBusy=false;
 const PAGE_SIZE=20;
 const betaFields="user_id,discord,created_at,status";
 function showApplication(data) {
+  ownAppStatus=data?.status??null; renderOwnLicense();
   q("beta-form").hidden=!!data;
   q("application").hidden=!data;
   if(data){const status=betaStatus(data.status);q("contact").textContent="Discord: "+data.discord;q("application-status").textContent=betaLabels[status];q("application-status").dataset.status=status;q("application-detail").textContent=betaDetails[status];}
@@ -27,7 +28,7 @@ function renderProfile(user){
   q("profile-avatar").textContent=Array.from(name).slice(0,1).join("").toUpperCase();
 }
 function profileMessage(text,error=false){q("profile-result").textContent=text;q("profile-result").classList.toggle("error",error);}
-function clearPrivate() { resetStorageTest(); q("admin-panel").hidden=true; q("admin-rows").replaceChildren(); q("admin-result").textContent=""; q("admin-result").classList.toggle("error",false); adminPage=0;adminRequest++;adminBusy=false;q("admin-filter").value="all";q("admin-filter").disabled=false;q("refresh").disabled=false;q("admin-prev").disabled=true;q("admin-next").disabled=true; for(const key of Object.keys(betaLabels))q("count-"+key).textContent="—";q("admin-page").textContent="1"; showApplication(null); q("name").textContent=""; q("user-id").textContent=""; q("beta-card").hidden=true; q("profile-settings").open=false; q("profile-name").value=""; q("avatar-theme").value="violet"; q("profile-avatar").textContent="E"; q("profile-avatar").dataset.theme="violet"; profileMessage("");}
+function clearPrivate() { resetStorageTest(); resetLicenses(); q("admin-panel").hidden=true; q("admin-rows").replaceChildren(); q("admin-result").textContent=""; q("admin-result").classList.toggle("error",false); adminPage=0;adminRequest++;adminBusy=false;q("admin-filter").value="all";q("admin-filter").disabled=false;q("refresh").disabled=false;q("admin-prev").disabled=true;q("admin-next").disabled=true; for(const key of Object.keys(betaLabels))q("count-"+key).textContent="—";q("admin-page").textContent="1"; showApplication(null); q("name").textContent=""; q("user-id").textContent=""; q("beta-card").hidden=true; q("profile-settings").open=false; q("profile-name").value=""; q("avatar-theme").value="violet"; q("profile-avatar").textContent="E"; q("profile-avatar").dataset.theme="violet"; profileMessage("");}
 function check(result) {if(result.error) throw result.error; return result.data;}
 function adminMessage(text,error=false){q("admin-result").textContent=text;q("admin-result").classList.toggle("error",error);}
 function adminCard(item){
@@ -40,6 +41,7 @@ function adminCard(item){
     if(status===item.status)continue;
     const btn=document.createElement("button");btn.type="button";btn.dataset.action=status;btn.textContent=label;btn.addEventListener("click",()=>changeStatus(item,status,card));controls.append(btn);
   }
+  if(item.status==="approved"){const btn=document.createElement("button");btn.type="button";btn.textContent="Выдать лицензию";btn.addEventListener("click",()=>issueLicense(item,btn));controls.append(btn);}
   card.append(info,badge,controls);return card;
 }
 async function refreshAdmin(notice="") {
@@ -50,7 +52,7 @@ async function refreshAdmin(notice="") {
   try{
     const membership=check(await client.from("echo_admins").select("user_id").eq("user_id",currentUser.id).maybeSingle());
     if(!active())return;
-    if(!membership){isAdmin=false;q("admin-rows").replaceChildren();q("admin-panel").hidden=true;return;}
+    if(!membership){isAdmin=false;q("admin-rows").replaceChildren();q("admin-panel").hidden=true;q("license-admin").hidden=true;return;}
     const keys=Object.keys(betaLabels);
     const countResults=await Promise.all(keys.map(status=>client.from("beta_applications").select("user_id",{count:"exact",head:true}).eq("status",status)));
     if(!active())return;
@@ -102,7 +104,8 @@ async function load(session) {
     if(g!==generation)return;
     const existing=check(application); isAdmin=!!check(admin);
     showApplication(existing); q("beta-card").hidden=false; q("admin-panel").hidden=!isAdmin;
-    if(isAdmin)await refreshAdmin();
+    q("license-card").hidden=false; q("license-admin").hidden=!isAdmin;
+    const tasks=[refreshOwnLicense()];if(isAdmin)tasks.push(refreshAdmin(),refreshLicenses());await Promise.all(tasks);
   } catch {if(g===generation){if(!currentUser){loadingUserId=null;q("guest").hidden=false;}message("Не удалось полностью открыть кабинет. Попробуйте обновить страницу.",true);}}
 }
 q("login-form").addEventListener("submit",async e=>{
@@ -161,6 +164,105 @@ q("status-refresh").addEventListener("click",async()=>{
   try{const data=check(await client.from("beta_applications").select(betaFields).eq("user_id",currentUser.id).maybeSingle());if(g===generation){showApplication(data);q("application-result").textContent="Статус обновлён.";}}
   catch{if(g===generation)q("application-result").textContent="Не удалось обновить статус.";}finally{btn.disabled=false;}
 });
+let ownAppStatus=null,ownLicense=null,ownLoaded=false,ownRequest=0;
+let licensePage=0,licenseRequest=0,licenseBusy=false;
+const licenseFields="user_id,license_id,blocked,issued_at,device_key_fingerprint,activated_at";
+function resetLicenses(){
+  ownRequest++;licenseRequest++;ownAppStatus=null;ownLicense=null;ownLoaded=false;licensePage=0;licenseBusy=false;
+  q("license-card").hidden=true;q("license-admin").hidden=true;q("license-admin-rows").replaceChildren();
+  q("license-admin-result").textContent="";q("license-admin-result").classList.remove("error");
+  q("license-admin-refresh").disabled=false;q("license-refresh").disabled=false;
+  q("license-prev").disabled=true;q("license-next").disabled=true;q("license-page").textContent="1";renderOwnLicense();
+}
+function renderOwnLicense(){
+  const state=q("license-state"),id=q("license-id"),detail=q("license-detail");
+  id.hidden=!ownLicense;id.textContent=ownLicense?"Лицензия: "+ownLicense.license_id:"";
+  let label="Проверяем…",kind="pending",message="Загружаем состояние лицензии.";
+  if(ownLoaded){
+    if(ownLicense?.blocked){label="Заблокирована";kind="rejected";message="Обратитесь в команду ECHO.";}
+    else if(ownAppStatus!=="approved"){label="Нет допуска";message="Для доступа сначала нужна одобренная заявка на бета-тест.";}
+    else if(!ownLicense){label="Ожидает выдачи";message="Заявка одобрена. Лицензию выдаёт администратор.";}
+    else if(!ownLicense.activated_at){label="Выдана";kind="approved";message="Лицензия выдана. Активация компьютера пока не подключена.";}
+    else{label="Устройство зарегистрировано";kind="approved";message="Привязка записана. Доступ проверяется приложением после его подключения.";}
+  }
+  state.textContent=label;state.dataset.status=kind;detail.textContent=message;
+}
+async function refreshOwnLicense(){
+  if(!client||!currentUser)return;
+  const g=generation,r=++ownRequest,uid=currentUser.id,active=()=>g===generation&&r===ownRequest;
+  q("license-refresh").disabled=true;ownLoaded=false;ownLicense=null;renderOwnLicense();
+  try{
+    const [license,application]=await Promise.all([client.from("echo_beta_licenses").select(licenseFields).eq("user_id",uid).maybeSingle(),client.from("beta_applications").select(betaFields).eq("user_id",uid).maybeSingle()]);
+    if(!active())return;
+    ownAppStatus=check(application)?.status??null;ownLicense=check(license);ownLoaded=true;renderOwnLicense();
+  }catch{if(active()){q("license-state").textContent="Не удалось проверить";q("license-detail").textContent="Повтори запрос позже.";}}
+  finally{if(active())q("license-refresh").disabled=false;}
+}
+function licenseAdminMessage(value,error=false){q("license-admin-result").textContent=value;q("license-admin-result").classList.toggle("error",error);}
+function licenseRow(item,application){
+  const card=document.createElement("article");card.className="admin-application";
+  const info=document.createElement("div");info.className="license-info";
+  const title=document.createElement("strong");title.textContent=application?.discord||"Участник ECHO";
+  const uid=document.createElement("small");uid.textContent="ECHO ID: "+item.user_id;
+  const lid=document.createElement("small");lid.textContent="Лицензия: "+item.license_id;
+  const desc=document.createElement("small");desc.textContent="Заявка: "+(application?betaLabels[betaStatus(application.status)]:"нет")+" · ПК: "+(item.activated_at?"зарегистрирован":"не активирован");
+  info.append(title,uid,lid,desc);
+  const badge=document.createElement("span");badge.className="beta-status";badge.dataset.status=item.blocked?"rejected":application?.status==="approved"?"approved":"pending";badge.textContent=item.blocked?"Заблокирована":application?.status==="approved"?"Выдана":"Нет допуска";
+  const controls=document.createElement("div");controls.className="admin-controls";
+  const btn=document.createElement("button");btn.type="button";btn.textContent=item.blocked?"Разблокировать":"Заблокировать";btn.dataset.action=item.blocked?"approved":"rejected";
+  btn.addEventListener("click",()=>setLicenseBlocked(item,btn));
+  controls.append(btn);card.append(info,badge,controls);return card;
+}
+async function refreshLicenses(notice=""){
+  if(!isAdmin||!currentUser||licenseBusy)return;
+  const g=generation,r=++licenseRequest,active=()=>g===generation&&r===licenseRequest&&isAdmin;
+  q("license-admin-refresh").disabled=true;q("license-prev").disabled=true;q("license-next").disabled=true;licenseAdminMessage("Загружаем лицензии…");
+  try{
+    const member=check(await client.from("echo_admins").select("user_id").eq("user_id",currentUser.id).maybeSingle());
+    if(!active())return;
+    if(!member){isAdmin=false;q("license-admin-rows").replaceChildren();q("license-admin").hidden=true;q("admin-panel").hidden=true;return;}
+    const result=await client.from("echo_beta_licenses").select("user_id",{count:"exact",head:true});check(result);
+    if(!active())return;
+    if(!Number.isInteger(result.count))throw Error("Missing count");
+    const pages=Math.max(1,Math.ceil(result.count/PAGE_SIZE));licensePage=Math.min(licensePage,pages-1);
+    const rows=check(await client.from("echo_beta_licenses").select(licenseFields).order("issued_at",{ascending:false}).order("user_id",{ascending:true}).range(licensePage*PAGE_SIZE,licensePage*PAGE_SIZE+PAGE_SIZE-1));
+    if(!active())return;
+    const applications=rows.length?check(await client.from("beta_applications").select("user_id,discord,status").in("user_id",rows.map(row=>row.user_id))):[];
+    if(!active())return;
+    const byId=new Map(applications.map(a=>[a.user_id,a]));
+    q("license-admin-rows").replaceChildren(...rows.map(item=>licenseRow(item,byId.get(item.user_id))));
+    q("license-page").textContent=(licensePage+1)+" / "+pages;
+    q("license-prev").disabled=licensePage===0;q("license-next").disabled=licensePage>=pages-1;
+    licenseAdminMessage((notice?notice+" ":"")+(result.count?"Лицензий: "+result.count:"Лицензии пока не выданы."));
+  }catch{if(active()){q("license-admin-rows").replaceChildren();licenseAdminMessage("Не удалось загрузить лицензии. Проверьте подключение.",true);}}
+  finally{if(active())q("license-admin-refresh").disabled=false;}
+}
+async function issueLicense(item,btn){
+  if(!isAdmin||!currentUser||licenseBusy||item.status!=="approved")return;
+  const g=generation;licenseBusy=true;licenseRequest++;btn.disabled=true;let notice="";
+  try{
+    const result=await client.from("echo_beta_licenses").insert({user_id:item.user_id}).select(licenseFields).single();
+    if(result.error?.code==="23505")notice="Лицензия уже выдана.";
+    else{const data=check(result);if(data?.user_id!==item.user_id)throw Error("Missing license");notice="Лицензия выдана.";}
+  }catch{notice="Не удалось выдать лицензию. Проверьте статус заявки и права.";}
+  finally{if(g===generation){licenseBusy=false;btn.disabled=false;adminMessage(notice);await Promise.all([refreshLicenses(notice),item.user_id===currentUser?.id?refreshOwnLicense():Promise.resolve()]);}}
+}
+async function setLicenseBlocked(item,btn){
+  if(!isAdmin||!currentUser||licenseBusy)return;
+  if(!item.blocked&&!confirm("Заблокировать эту лицензию?"))return;
+  const g=generation;licenseBusy=true;licenseRequest++;btn.disabled=true;let notice="";
+  try{
+    const data=check(await client.from("echo_beta_licenses").update({blocked:!item.blocked}).eq("user_id",item.user_id).eq("blocked",item.blocked).select(licenseFields).maybeSingle());
+    if(!data||data.blocked===item.blocked)throw Error("No matching update");
+    notice=data.blocked?"Лицензия заблокирована.":"Лицензия разблокирована.";
+  }catch{notice="Не удалось изменить лицензию. Обновите список.";}
+  finally{if(g===generation){licenseBusy=false;btn.disabled=false;await Promise.all([refreshLicenses(notice),item.user_id===currentUser?.id?refreshOwnLicense():Promise.resolve()]);}}
+}
+q("license-refresh").addEventListener("click",refreshOwnLicense);
+q("license-admin-refresh").addEventListener("click",()=>refreshLicenses());
+q("license-prev").addEventListener("click",()=>{if(!licenseBusy&&licensePage>0){licensePage--;refreshLicenses();}});
+q("license-next").addEventListener("click",()=>{if(!licenseBusy){licensePage++;refreshLicenses();}});
+
 const testMode=new URLSearchParams(location.search).get("storage-test")==="1";
 function resetStorageTest(){
   q("storage-test-run").disabled=false;
