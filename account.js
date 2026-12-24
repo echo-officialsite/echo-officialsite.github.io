@@ -11,7 +11,7 @@ const PAGE_SIZE=20;
 const betaFields="user_id,discord,created_at,status";
 function showApplication(data) {
   const previousStatus=ownAppStatus;ownAppStatus=data?.status??null;renderOwnLicense();
-  if(previousStatus!==ownAppStatus){resetBetaRelease();if(ownLoaded&&currentUser)void refreshOwnLicense();}
+  if(previousStatus!==ownAppStatus){resetBetaRelease();if(ownLoaded&&currentUser)void refreshOwnLicense();if(currentUser)void refreshNotices();}
   q("beta-form").hidden=!!data;
   q("application").hidden=!data;
   if(data){const status=betaStatus(data.status);q("contact").textContent="Discord: "+data.discord;q("application-status").textContent=betaLabels[status];q("application-status").dataset.status=status;q("application-detail").textContent=betaDetails[status];}
@@ -29,7 +29,7 @@ function renderProfile(user){
   q("profile-avatar").textContent=Array.from(name).slice(0,1).join("").toUpperCase();
 }
 function profileMessage(text,error=false){q("profile-result").textContent=text;q("profile-result").classList.toggle("error",error);}
-function clearPrivate() { resetStorageTest(); resetLicenses(); resetBetaRelease(); resetReleaseAdmin(); q("admin-panel").hidden=true; q("admin-rows").replaceChildren(); q("admin-result").textContent=""; q("admin-result").classList.toggle("error",false); adminPage=0;adminRequest++;adminBusy=false;q("admin-filter").value="all";q("admin-filter").disabled=false;q("refresh").disabled=false;q("admin-prev").disabled=true;q("admin-next").disabled=true; for(const key of Object.keys(betaLabels))q("count-"+key).textContent="—";q("admin-page").textContent="1"; showApplication(null); q("name").textContent=""; q("user-id").textContent=""; q("beta-card").hidden=true; q("profile-settings").open=false; q("profile-name").value=""; q("avatar-theme").value="violet"; q("profile-avatar").textContent="E"; q("profile-avatar").dataset.theme="violet"; profileMessage("");}
+function clearPrivate() { resetNotices(); resetStorageTest(); resetLicenses(); resetBetaRelease(); resetReleaseAdmin(); q("admin-panel").hidden=true; q("admin-rows").replaceChildren(); q("admin-result").textContent=""; q("admin-result").classList.toggle("error",false); adminPage=0;adminRequest++;adminBusy=false;q("admin-filter").value="all";q("admin-filter").disabled=false;q("refresh").disabled=false;q("admin-prev").disabled=true;q("admin-next").disabled=true; for(const key of Object.keys(betaLabels))q("count-"+key).textContent="—";q("admin-page").textContent="1"; showApplication(null); q("name").textContent=""; q("user-id").textContent=""; q("beta-card").hidden=true; q("profile-settings").open=false; q("profile-name").value=""; q("avatar-theme").value="violet"; q("profile-avatar").textContent="E"; q("profile-avatar").dataset.theme="violet"; profileMessage("");}
 function check(result) {if(result.error) throw result.error; return result.data;}
 function adminMessage(text,error=false){q("admin-result").textContent=text;q("admin-result").classList.toggle("error",error);}
 function adminCard(item){
@@ -106,7 +106,7 @@ async function load(session) {
     const existing=check(application); isAdmin=!!check(admin);
     showApplication(existing); q("beta-card").hidden=false; q("admin-panel").hidden=!isAdmin;
     q("license-card").hidden=false; q("license-admin").hidden=!isAdmin;q("release-admin").hidden=!isAdmin;
-    const tasks=[refreshOwnLicense()];if(isAdmin)tasks.push(refreshAdmin(),refreshLicenses(),refreshReleaseAdmin());await Promise.all(tasks);
+    const tasks=[refreshOwnLicense(),refreshNotices()];if(isAdmin)tasks.push(refreshAdmin(),refreshLicenses(),refreshReleaseAdmin());await Promise.all(tasks);
   } catch {if(g===generation){if(!currentUser){loadingUserId=null;q("guest").hidden=false;}message("Не удалось полностью открыть кабинет. Попробуйте обновить страницу.",true);}}
 }
 q("login-form").addEventListener("submit",async e=>{
@@ -481,6 +481,60 @@ q("storage-test-run").addEventListener("click",async()=>{
   }catch{if(active())q("storage-test-context").textContent="Не удалось проверить сессию. Повторите попытку.";}
   finally{if(active())btn.disabled=false;}
 });
+// Current account notices: read-only, scoped to the signed-in user, never retained across accounts.
+let noticeRequest=0,noticeBusy=false;
+function resetNotices(){
+  ++noticeRequest;noticeBusy=false;
+  q("notices-card").hidden=true;q("notices-list").replaceChildren();
+  q("notices-status").textContent="";q("notices-status").classList.remove("error");
+  q("notices-refresh").disabled=false;
+}
+function noticeRows(app,license,release){
+  const status=app?.status;
+  const rows=[status==="approved"?["Заявка одобрена","Следи за доступностью лицензии и тестовой сборки.","approved"]:
+    status==="rejected"?["Заявка не одобрена","Следи за следующими этапами проекта.","rejected"]:
+    status==="pending"?["Заявка на рассмотрении","Решение появится в личном кабинете.","pending"]:
+    ["Заявка не подана","Предварительная запись доступна в разделе бета-тестирования.","pending"]];
+  if(license?.blocked===true)rows.push(["Лицензия заблокирована","При необходимости обратись в поддержку.","rejected"]);
+  else if(status==="approved"&&!license)rows.push(["Лицензия ожидает выдачи","Дождись решения команды.","pending"]);
+  else if(status==="approved"&&license?.blocked===false)rows.push(["Лицензия выдана",license.activated_at?"Устройство зарегистрировано.":"Привязка устройства ещё не выполнена.","approved"]);
+  if(status==="approved"&&license?.blocked===false){
+    if(release)rows.push(["Доступна бета-сборка","ECHO "+release.version+" — открой раздел загрузки.","approved"]);
+    else rows.push(["Сборка готовится","Установщик ещё не опубликован.","pending"]);
+  }
+  return rows;
+}
+async function refreshNotices(){
+  if(!client||!currentUser||noticeBusy)return;
+  const g=generation,r=++noticeRequest,uid=currentUser.id,active=()=>g===generation&&r===noticeRequest&&currentUser?.id===uid;
+  noticeBusy=true;q("notices-card").hidden=false;q("notices-refresh").disabled=true;
+  const status=q("notices-status");
+  status.textContent="Проверяем обновления…";status.classList.remove("error");
+  try{
+    const [appResult,licenseResult]=await Promise.all([
+      client.from("beta_applications").select("status").eq("user_id",uid).maybeSingle(),
+      client.from("echo_beta_licenses").select("blocked,activated_at").eq("user_id",uid).maybeSingle()
+    ]);
+    if(!active())return;
+    const app=check(appResult),license=check(licenseResult);
+    let release=null;
+    if(app?.status==="approved"&&license?.blocked===false){
+      release=check(await client.from("echo_beta_releases").select("version").eq("published",true).maybeSingle());
+      if(!active())return;
+    }
+    const items=noticeRows(app,license,release).map(([title,detail,kind])=>{
+      const row=document.createElement("div");row.className="notice-item";row.dataset.kind=kind;
+      const label=document.createElement("strong"),description=document.createElement("p");
+      label.textContent=title;description.textContent=detail;row.append(label,description);return row;
+    });
+    q("notices-list").replaceChildren(...items);status.textContent="Проверено: "+new Date().toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"});
+  }catch{if(active()){q("notices-list").replaceChildren();status.textContent="Не удалось проверить актуальные сведения. Повтори запрос позже.";status.classList.add("error");}}
+  finally{if(active()){noticeBusy=false;q("notices-refresh").disabled=false;}}
+}
+q("notices-refresh").addEventListener("click",refreshNotices);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)void refreshNotices();});
+setInterval(()=>{if(!document.hidden)void refreshNotices();},90000);
+
 async function start(){
   if(!cfg.url||!cfg.publishableKey||!window.supabase){
     q("guest").hidden=false;q("login-submit").disabled=true;
