@@ -27,7 +27,7 @@ function renderProfile(user){
   q("profile-avatar").textContent=Array.from(name).slice(0,1).join("").toUpperCase();
 }
 function profileMessage(text,error=false){q("profile-result").textContent=text;q("profile-result").classList.toggle("error",error);}
-function clearPrivate() {q("admin-panel").hidden=true; q("admin-rows").replaceChildren(); q("admin-result").textContent=""; q("admin-result").classList.toggle("error",false); adminPage=0;adminRequest++;adminBusy=false;q("admin-filter").value="all";q("admin-filter").disabled=false;q("refresh").disabled=false;q("admin-prev").disabled=true;q("admin-next").disabled=true; for(const key of Object.keys(betaLabels))q("count-"+key).textContent="—";q("admin-page").textContent="1"; showApplication(null); q("name").textContent=""; q("user-id").textContent=""; q("beta-card").hidden=true; q("profile-settings").open=false; q("profile-name").value=""; q("avatar-theme").value="violet"; q("profile-avatar").textContent="E"; q("profile-avatar").dataset.theme="violet"; profileMessage("");}
+function clearPrivate() { resetStorageTest(); q("admin-panel").hidden=true; q("admin-rows").replaceChildren(); q("admin-result").textContent=""; q("admin-result").classList.toggle("error",false); adminPage=0;adminRequest++;adminBusy=false;q("admin-filter").value="all";q("admin-filter").disabled=false;q("refresh").disabled=false;q("admin-prev").disabled=true;q("admin-next").disabled=true; for(const key of Object.keys(betaLabels))q("count-"+key).textContent="—";q("admin-page").textContent="1"; showApplication(null); q("name").textContent=""; q("user-id").textContent=""; q("beta-card").hidden=true; q("profile-settings").open=false; q("profile-name").value=""; q("avatar-theme").value="violet"; q("profile-avatar").textContent="E"; q("profile-avatar").dataset.theme="violet"; profileMessage("");}
 function check(result) {if(result.error) throw result.error; return result.data;}
 function adminMessage(text,error=false){q("admin-result").textContent=text;q("admin-result").classList.toggle("error",error);}
 function adminCard(item){
@@ -160,6 +160,58 @@ q("status-refresh").addEventListener("click",async()=>{
   if(!client||!currentUser)return;const g=generation,btn=q("status-refresh");btn.disabled=true;
   try{const data=check(await client.from("beta_applications").select(betaFields).eq("user_id",currentUser.id).maybeSingle());if(g===generation){showApplication(data);q("application-result").textContent="Статус обновлён.";}}
   catch{if(g===generation)q("application-result").textContent="Не удалось обновить статус.";}finally{btn.disabled=false;}
+});
+const testMode=new URLSearchParams(location.search).get("storage-test")==="1";
+function resetStorageTest(){
+  q("storage-test-run").disabled=false;
+  q("storage-test-context").textContent="";
+  q("storage-test-results").replaceChildren();
+}
+function storageError(error){
+  const code=String(error?.statusCode??error?.status??"");
+  return /^\d{3}$/.test(code)?" (HTTP "+code+")":"";
+}
+function addStorageResult(label,value){
+  const li=document.createElement("li");li.textContent=label+": "+value;q("storage-test-results").append(li);
+}
+if(testMode)q("storage-test").hidden=false;
+q("storage-test-run").addEventListener("click",async()=>{
+  if(!testMode||!client)return;
+  const btn=q("storage-test-run"),g=generation;
+  if(btn.disabled)return;
+  resetStorageTest();btn.disabled=true;q("storage-test-context").textContent="Проверяем…";
+  const active=()=>g===generation;
+  try{
+    const {session}=check(await client.auth.getSession());
+    if(!active())return;
+    if(session){
+      const application=await client.from("beta_applications").select("status").eq("user_id",session.user.id).maybeSingle();
+      if(!active())return;
+      q("storage-test-context").textContent="Аккаунт: "+(application.error?"статус не определён":application.data?betaLabels[betaStatus(application.data.status)]:"нет заявки");
+    }else q("storage-test-context").textContent="Гость — без авторизации";
+    const bucket=client.storage.from("echo-beta"), file="echo-test.txt";
+    try{
+      const {data,error}=await bucket.download(file);
+      if(!active())return;
+      if(error)addStorageResult("Скачивание","не получено"+storageError(error));
+      else {
+        const contents=await data.text();
+        if(!active())return;
+        addStorageResult("Скачивание",contents.startsWith("ECHO Beta: storage access test.")?"РАЗРЕШЕНО — тестовый файл получен":"получен другой файл — проверьте содержимое");
+      }
+    }catch{if(active())addStorageResult("Скачивание","ошибка соединения — результат не подтверждён");}
+    try{
+      const {data,error}=await bucket.createSignedUrl(file,5);
+      if(!active())return;
+      addStorageResult("Временная ссылка",data?.signedUrl?"ОПАСНО — создание разрешено":error?"не создана"+storageError(error):"результат не определён");
+    }catch{if(active())addStorageResult("Временная ссылка","ошибка соединения — результат не подтверждён");}
+    try{
+      const res=await fetch(cfg.url.replace(/\/$/,"")+"/storage/v1/object/public/echo-beta/echo-test.txt",{credentials:"omit",cache:"no-store"});
+      if(!active())return;
+      addStorageResult("Публичная ссылка",res.ok?"ОПАСНО — доступна без входа":"не получена (HTTP "+res.status+")");
+    }catch{if(active())addStorageResult("Публичная ссылка","ошибка соединения — результат не подтверждён");}
+  }catch{if(active())q("storage-test-context").textContent="Не удалось проверить сессию. Повторите попытку.";}
+  finally{if(active())btn.disabled=false;}
 });
 async function start(){
   if(!cfg.url||!cfg.publishableKey||!window.supabase){
