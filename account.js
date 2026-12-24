@@ -182,8 +182,8 @@ function renderOwnLicense(){
     if(ownLicense?.blocked){label="Заблокирована";kind="rejected";message="Обратитесь в команду ECHO.";}
     else if(ownAppStatus!=="approved"){label="Нет допуска";message="Для доступа сначала нужна одобренная заявка на бета-тест.";}
     else if(!ownLicense){label="Ожидает выдачи";message="Заявка одобрена. Лицензию выдаёт администратор.";}
-    else if(!ownLicense.activated_at){label="Выдана";kind="approved";message="Лицензия выдана. Активация компьютера пока не подключена.";}
-    else{label="Устройство зарегистрировано";kind="approved";message="Привязка записана. Доступ проверяется приложением после его подключения.";}
+    else if(!ownLicense.activated_at){label="Ожидает активации";kind="approved";message="Лицензия выдана. Первую привязку можно будет выполнить в закрытой сборке ECHO после её выпуска.";}
+    else{label="Устройство зарегистрировано";kind="approved";message="Дата активации: "+new Date(ownLicense.activated_at).toLocaleString("ru-RU")+". Для смены компьютера обратись к администратору.";}
   }
   state.textContent=label;state.dataset.status=kind;detail.textContent=message;
 }
@@ -207,11 +207,13 @@ function licenseRow(item,application){
   const lid=document.createElement("small");lid.textContent="Лицензия: "+item.license_id;
   const desc=document.createElement("small");desc.textContent="Заявка: "+(application?betaLabels[betaStatus(application.status)]:"нет")+" · ПК: "+(item.activated_at?"зарегистрирован":"не активирован");
   info.append(title,uid,lid,desc);
+  if(item.activated_at){const activated=document.createElement("small");activated.textContent="Активация: "+new Date(item.activated_at).toLocaleString("ru-RU");info.append(activated);}
   const badge=document.createElement("span");badge.className="beta-status";badge.dataset.status=item.blocked?"rejected":application?.status==="approved"?"approved":"pending";badge.textContent=item.blocked?"Заблокирована":application?.status==="approved"?"Выдана":"Нет допуска";
   const controls=document.createElement("div");controls.className="admin-controls";
   const btn=document.createElement("button");btn.type="button";btn.textContent=item.blocked?"Разблокировать":"Заблокировать";btn.dataset.action=item.blocked?"approved":"rejected";
   btn.addEventListener("click",()=>setLicenseBlocked(item,btn));
-  controls.append(btn);card.append(info,badge,controls);return card;
+  const reset=document.createElement("button");reset.type="button";reset.textContent="Сбросить привязку ПК";reset.disabled=!item.activated_at&&!item.device_key_fingerprint;reset.title=reset.disabled?"Устройство ещё не активировано":"Удалить зарегистрированный ключ устройства";reset.addEventListener("click",()=>resetLicenseDevice(item,application,reset));
+  controls.append(btn,reset);card.append(info,badge,controls);return card;
 }
 async function refreshLicenses(notice=""){
   if(!isAdmin||!currentUser||licenseBusy)return;
@@ -257,6 +259,24 @@ async function setLicenseBlocked(item,btn){
     notice=data.blocked?"Лицензия заблокирована.":"Лицензия разблокирована.";
   }catch{notice="Не удалось изменить лицензию. Обновите список.";}
   finally{if(g===generation){licenseBusy=false;btn.disabled=false;await Promise.all([refreshLicenses(notice),item.user_id===currentUser?.id?refreshOwnLicense():Promise.resolve()]);}}
+}
+async function resetLicenseDevice(item,application,btn){
+  if(!isAdmin||!currentUser||licenseBusy||(!item.activated_at&&!item.device_key_fingerprint))return;
+  const name=application?.discord||item.user_id;
+  if(!confirm("Сбросить привязку ПК для "+name+"? Зарегистрированный ключ будет удалён. Лицензия и её блокировка сохранятся."))return;
+  const g=generation;licenseBusy=true;licenseRequest++;btn.disabled=true;let notice="";let failed=false;
+  try{
+    const data=check(await client.rpc("echo_admin_reset_device",{p_user_id:item.user_id}));
+    if(data!==true)throw Error("Reset not authorized");
+    notice="Привязка ПК сброшена. Ожидается новая активация.";
+  }catch{failed=true;notice="Не удалось сбросить привязку. Проверьте права и подключение.";}
+  finally{
+    if(g===generation){
+      licenseBusy=false;btn.disabled=false;
+      await Promise.all([refreshLicenses(notice),item.user_id===currentUser?.id?refreshOwnLicense():Promise.resolve()]);
+      if(failed&&g===generation&&isAdmin)licenseAdminMessage(notice,true);
+    }
+  }
 }
 q("license-refresh").addEventListener("click",refreshOwnLicense);
 q("license-admin-refresh").addEventListener("click",()=>refreshLicenses());
