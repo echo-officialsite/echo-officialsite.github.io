@@ -9,6 +9,60 @@ begin
   if has_function_privilege('service_role','echo_anonymous_beta_preview.admin_decide(text,text)','EXECUTE') then raise exception 'unexpected admin RPC grant'; end if;
   if not exists(select 1 from pg_class where oid='echo_anonymous_beta_preview.applications'::regclass and relrowsecurity) then raise exception 'RLS missing'; end if;
 end $$;
+-- Exercise the denial itself, not just ACL metadata. Every statement must raise insufficient_privilege.
+set local role anon;
+do $$
+declare stmt text;
+begin
+  if current_user<>'anon' then raise exception 'anon role not active'; end if;
+  foreach stmt in array array[
+    'select id from echo_anonymous_beta_preview.applications',
+    'insert into echo_anonymous_beta_preview.applications(id,proof) values(repeat(''a'',32),decode(repeat(''11'',32),''hex''))',
+    'select echo_anonymous_beta_preview.submit(repeat(''a'',32),decode(repeat(''11'',32),''hex''))',
+    'select echo_anonymous_beta_preview.status(repeat(''a'',32),decode(repeat(''11'',32),''hex''))',
+    'select echo_anonymous_beta_preview.issue(repeat(''a'',32),decode(repeat(''11'',32),''hex''),decode(repeat(''22'',32),''hex''))',
+    'select echo_anonymous_beta_preview.redeem(repeat(''a'',32),decode(repeat(''11'',32),''hex''),decode(repeat(''22'',32),''hex''))',
+    'select echo_anonymous_beta_preview.admin_decide(repeat(''a'',32),''approved'')'
+  ] loop
+    begin execute stmt; raise exception 'anon unexpectedly succeeded'; exception when insufficient_privilege then null; end;
+  end loop;
+end $$;
+reset role;
+set local role authenticated;
+do $$
+declare stmt text;
+begin
+  if current_user<>'authenticated' then raise exception 'authenticated role not active'; end if;
+  foreach stmt in array array[
+    'select id from echo_anonymous_beta_preview.applications',
+    'insert into echo_anonymous_beta_preview.applications(id,proof) values(repeat(''a'',32),decode(repeat(''11'',32),''hex''))',
+    'select echo_anonymous_beta_preview.submit(repeat(''a'',32),decode(repeat(''11'',32),''hex''))',
+    'select echo_anonymous_beta_preview.status(repeat(''a'',32),decode(repeat(''11'',32),''hex''))',
+    'select echo_anonymous_beta_preview.issue(repeat(''a'',32),decode(repeat(''11'',32),''hex''),decode(repeat(''22'',32),''hex''))',
+    'select echo_anonymous_beta_preview.redeem(repeat(''a'',32),decode(repeat(''11'',32),''hex''),decode(repeat(''22'',32),''hex''))',
+    'select echo_anonymous_beta_preview.admin_decide(repeat(''a'',32),''approved'')'
+  ] loop
+    begin execute stmt; raise exception 'authenticated unexpectedly succeeded'; exception when insufficient_privilege then null; end;
+  end loop;
+end $$;
+reset role;
+set local role service_role;
+do $$
+declare stmt text;
+begin
+  if current_user<>'service_role' then raise exception 'service role not active'; end if;
+  foreach stmt in array array[
+    'select id from echo_anonymous_beta_preview.applications',
+    'insert into echo_anonymous_beta_preview.applications(id,proof) values(repeat(''a'',32),decode(repeat(''11'',32),''hex''))',
+    'update echo_anonymous_beta_preview.applications set state=''approved''',
+    'delete from echo_anonymous_beta_preview.applications',
+    'update echo_anonymous_beta_preview.campaign set enabled=true',
+    'select echo_anonymous_beta_preview.admin_decide(repeat(''a'',32),''approved'')'
+  ] loop
+    begin execute stmt; raise exception 'service_role unexpectedly succeeded'; exception when insufficient_privilege then null; end;
+  end loop;
+end $$;
+reset role;
 set local role service_role;
 do $$
 begin
