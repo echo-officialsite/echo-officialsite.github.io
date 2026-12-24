@@ -153,7 +153,17 @@ q("beta-form").addEventListener("submit",async e=>{
 q("cancel").addEventListener("click",async()=>{
   if(!client||!currentUser)return;
   const g=generation,btn=q("cancel");btn.disabled=true;
-  try{check(await client.from("beta_applications").delete().eq("user_id",currentUser.id));if(g===generation){showApplication(null);message("Заявка отменена.");if(isAdmin)refreshAdmin();}}
+  try{
+    const uid=currentUser.id;
+    const deleted=check(await client.from("beta_applications").delete().eq("user_id",uid).select("user_id").maybeSingle());
+    if(g!==generation)return;
+    if(deleted?.user_id===uid){
+      showApplication(null);message("Заявка отменена.");if(isAdmin)refreshAdmin();
+    }else{
+      const data=check(await client.from("beta_applications").select(betaFields).eq("user_id",uid).maybeSingle());
+      if(g===generation){showApplication(data);message(data?"Не удалось отменить заявку. Проверьте её статус.":"Заявка уже отсутствует.",!!data);if(isAdmin)refreshAdmin();}
+    }
+  }
   catch{if(g===generation)message("Не удалось отменить заявку.",true);}finally{btn.disabled=false;}
 });
 q("refresh").addEventListener("click",()=>refreshAdmin());
