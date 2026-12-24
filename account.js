@@ -185,19 +185,27 @@ q("storage-test-run").addEventListener("click",async()=>{
     const {session}=check(await client.auth.getSession());
     if(!active())return;
     if(session){
-      const application=await client.from("beta_applications").select("status").eq("user_id",session.user.id).maybeSingle();
+      const {user}=check(await client.auth.getUser(session.access_token));
       if(!active())return;
-      q("storage-test-context").textContent="Аккаунт: "+(application.error?"статус не определён":application.data?betaLabels[betaStatus(application.data.status)]:"нет заявки");
+      if(!user||user.id!==session.user.id)throw Error("Session mismatch");
+      const application=await client.from("beta_applications").select("status").eq("user_id",user.id).maybeSingle();
+      if(!active())return;
+      q("storage-test-context").textContent="Аккаунт • "+user.id.slice(-8)+": "+(application.error?"статус не определён":application.data?betaLabels[betaStatus(application.data.status)]:"нет заявки");
     }else q("storage-test-context").textContent="Гость — без авторизации";
     const bucket=client.storage.from("echo-beta"), file="echo-test.txt";
+    const nonce=Array.from(crypto.getRandomValues(new Uint32Array(4)),x=>x.toString(16)).join("-");
+    const base=cfg.url.replace(/\/$/,"")+"/storage/v1/object/";
+    const fresh="?cacheNonce="+encodeURIComponent(nonce);
     try{
-      const {data,error}=await bucket.download(file);
+      const headers={apikey:cfg.publishableKey};
+      if(session?.access_token)headers.Authorization="Bearer "+session.access_token;
+      const response=await fetch(base+"authenticated/echo-beta/"+file+fresh,{headers,credentials:"omit",cache:"no-store",redirect:"error"});
       if(!active())return;
-      if(error)addStorageResult("Скачивание","не получено"+storageError(error));
+      if(!response.ok)addStorageResult("Скачивание без кэша","не получено (HTTP "+response.status+")");
       else {
-        const contents=await data.text();
+        const contents=await response.text();
         if(!active())return;
-        addStorageResult("Скачивание",contents.startsWith("ECHO Beta: storage access test.")?"РАЗРЕШЕНО — тестовый файл получен":"получен другой файл — проверьте содержимое");
+        addStorageResult("Скачивание без кэша",contents.startsWith("ECHO Beta: storage access test.")?"РАЗРЕШЕНО — тестовый файл получен":"получен другой файл — проверьте содержимое");
       }
     }catch{if(active())addStorageResult("Скачивание","ошибка соединения — результат не подтверждён");}
     try{
@@ -206,7 +214,7 @@ q("storage-test-run").addEventListener("click",async()=>{
       addStorageResult("Временная ссылка",data?.signedUrl?"ОПАСНО — создание разрешено":error?"не создана"+storageError(error):"результат не определён");
     }catch{if(active())addStorageResult("Временная ссылка","ошибка соединения — результат не подтверждён");}
     try{
-      const res=await fetch(cfg.url.replace(/\/$/,"")+"/storage/v1/object/public/echo-beta/echo-test.txt",{credentials:"omit",cache:"no-store"});
+      const res=await fetch(base+"public/echo-beta/"+file+fresh,{credentials:"omit",cache:"no-store",redirect:"error"});
       if(!active())return;
       addStorageResult("Публичная ссылка",res.ok?"ОПАСНО — доступна без входа":"не получена (HTTP "+res.status+")");
     }catch{if(active())addStorageResult("Публичная ссылка","ошибка соединения — результат не подтверждён");}
