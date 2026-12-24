@@ -29,7 +29,7 @@ function renderProfile(user){
   q("profile-avatar").textContent=Array.from(name).slice(0,1).join("").toUpperCase();
 }
 function profileMessage(text,error=false){q("profile-result").textContent=text;q("profile-result").classList.toggle("error",error);}
-function clearPrivate() { resetNotices(); resetStorageTest(); resetLicenses(); resetBetaRelease(); resetReleaseAdmin(); q("admin-panel").hidden=true; q("admin-rows").replaceChildren(); q("admin-result").textContent=""; q("admin-result").classList.toggle("error",false); adminPage=0;adminRequest++;adminBusy=false;q("admin-filter").value="all";q("admin-filter").disabled=false;q("refresh").disabled=false;q("admin-prev").disabled=true;q("admin-next").disabled=true; for(const key of Object.keys(betaLabels))q("count-"+key).textContent="—";q("admin-page").textContent="1"; showApplication(null); q("name").textContent=""; q("user-id").textContent=""; q("beta-card").hidden=true; q("profile-settings").open=false; q("profile-name").value=""; q("avatar-theme").value="violet"; q("profile-avatar").textContent="E"; q("profile-avatar").dataset.theme="violet"; profileMessage("");}
+function clearPrivate() { resetNotices(); resetStorageTest(); resetLicenses(); resetReport(); resetBetaRelease(); resetReleaseAdmin(); q("admin-panel").hidden=true; q("admin-rows").replaceChildren(); q("admin-result").textContent=""; q("admin-result").classList.toggle("error",false); adminPage=0;adminRequest++;adminBusy=false;q("admin-filter").value="all";q("admin-filter").disabled=false;q("refresh").disabled=false;q("admin-prev").disabled=true;q("admin-next").disabled=true; for(const key of Object.keys(betaLabels))q("count-"+key).textContent="—";q("admin-page").textContent="1"; showApplication(null); q("name").textContent=""; q("user-id").textContent=""; q("beta-card").hidden=true; q("profile-settings").open=false; q("profile-name").value=""; q("avatar-theme").value="violet"; q("profile-avatar").textContent="E"; q("profile-avatar").dataset.theme="violet"; profileMessage("");}
 function check(result) {if(result.error) throw result.error; return result.data;}
 function adminMessage(text,error=false){q("admin-result").textContent=text;q("admin-result").classList.toggle("error",error);}
 function adminCard(item){
@@ -187,6 +187,7 @@ function renderOwnLicense(){
     else{label="Устройство зарегистрировано";kind="approved";message="Дата активации: "+new Date(ownLicense.activated_at).toLocaleString("ru-RU")+". Для смены компьютера обратись к администратору.";}
   }
   state.textContent=label;state.dataset.status=kind;detail.textContent=message;
+  renderReportAccess();
 }
 async function refreshOwnLicense(){
   if(!client||!currentUser)return;
@@ -196,7 +197,7 @@ async function refreshOwnLicense(){
     const [license,application]=await Promise.all([client.from("echo_beta_licenses").select(licenseFields).eq("user_id",uid).maybeSingle(),client.from("beta_applications").select(betaFields).eq("user_id",uid).maybeSingle()]);
     if(!active())return;
     ownAppStatus=check(application)?.status??null;ownLicense=check(license);ownLoaded=true;renderOwnLicense();
-  }catch{if(active()){q("license-state").textContent="Не удалось проверить";q("license-detail").textContent="Повтори запрос позже.";}}
+  }catch{if(active()){q("license-state").textContent="Не удалось проверить";q("license-detail").textContent="Повтори запрос позже.";q("beta-report-access").textContent="Не удалось проверить допуск. Обнови статус лицензии.";}}
   finally{if(active()){q("license-refresh").disabled=false;await refreshBetaRelease();}}
 }
 function licenseAdminMessage(value,error=false){q("license-admin-result").textContent=value;q("license-admin-result").classList.toggle("error",error);}
@@ -534,6 +535,49 @@ async function refreshNotices(){
 q("notices-refresh").addEventListener("click",refreshNotices);
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)void refreshNotices();});
 setInterval(()=>{if(!document.hidden)void refreshNotices();},90000);
+
+let reportBusy=false;
+function reportMessage(value,error=false){
+  q("beta-report-result").textContent=value;
+  q("beta-report-result").classList.toggle("error",error);
+}
+function reportAllowed(){
+  return !!currentUser&&ownLoaded&&ownAppStatus==="approved"&&ownLicense?.blocked===false;
+}
+function renderReportAccess(){
+  const allowed=reportAllowed();
+  q("beta-report-form").hidden=!allowed;
+  q("beta-report-fields").disabled=!allowed||reportBusy;
+  q("beta-report-access").textContent=allowed?
+    "Отправляй ошибки и предложения напрямую команде ECHO. Отчёт попадёт в очередь, доставка может занять несколько минут.":
+    !ownLoaded?"Проверяем заявку и лицензию.": "Отправка доступна участникам с одобренной заявкой и незаблокированной лицензией.";
+}
+function resetReport(){
+  reportBusy=false;q("beta-report-form").reset();reportMessage("");renderReportAccess();
+}
+q("beta-report-form").addEventListener("submit",async e=>{
+  e.preventDefault();
+  if(reportBusy||!client||!reportAllowed())return;
+  const field=id=>q("beta-report-"+id).value.trim();
+  const args={p_category:field("category"),p_summary:field("summary"),p_version:field("version"),p_description:field("description"),p_steps:field("steps")};
+  if(args.p_summary.length<3||args.p_summary.length>120||args.p_description.length<10||args.p_description.length>2000||args.p_version.length>160||args.p_steps.length>1500||!q("beta-report-confirm").checked){
+    reportMessage("Проверь поля и подтверждение. Заголовок — от 3 символов, описание — от 10.",true);return;
+  }
+  const g=generation,uid=currentUser.id,active=()=>g===generation&&currentUser?.id===uid;
+  reportBusy=true;renderReportAccess();reportMessage("Передаём отчёт…");
+  try{
+    const {data,error}=await client.rpc("echo_submit_beta_report",args);
+    if(!active())return;
+    if(error){reportMessage("Не удалось подтвердить приём отчёта. Не отправляй его повторно сразу; при необходимости обратись в поддержку.",true);return;}
+    if(data==="queued"){q("beta-report-form").reset();reportMessage("Отчёт принят в очередь. Спасибо за помощь проекту ECHO! Это ещё не подтверждение доставки письма.");}
+    else if(data==="forbidden"){reportMessage("Доступ к отправке не подтверждён. Обнови статус лицензии.",true);}
+    else if(data==="rate_limit"){reportMessage("Достигнут лимит: 3 отчёта за 24 часа. Попробуй позже.",true);}
+    else if(data==="busy"){reportMessage("Очередь временно занята или исчерпан общий лимит. Попробуй позже.",true);}
+    else if(data==="invalid"){reportMessage("Проверь содержание и длину полей.",true);}
+    else{reportMessage("Не удалось подтвердить приём отчёта. Обратись в поддержку.",true);}
+  }catch{if(active())reportMessage("Связь прервалась. Приём не подтверждён. Не отправляй отчёт повторно сразу.",true);}
+  finally{if(active()){reportBusy=false;renderReportAccess();}}
+});
 
 async function start(){
   if(!cfg.url||!cfg.publishableKey||!window.supabase){
