@@ -10,7 +10,8 @@ let adminPage=0,adminRequest=0,adminBusy=false;
 const PAGE_SIZE=20;
 const betaFields="user_id,discord,created_at,status";
 function showApplication(data) {
-  ownAppStatus=data?.status??null; renderOwnLicense();
+  const previousStatus=ownAppStatus;ownAppStatus=data?.status??null;renderOwnLicense();
+  if(previousStatus!==ownAppStatus){resetBetaRelease();if(ownLoaded&&currentUser)void refreshOwnLicense();}
   q("beta-form").hidden=!!data;
   q("application").hidden=!data;
   if(data){const status=betaStatus(data.status);q("contact").textContent="Discord: "+data.discord;q("application-status").textContent=betaLabels[status];q("application-status").dataset.status=status;q("application-detail").textContent=betaDetails[status];}
@@ -28,7 +29,7 @@ function renderProfile(user){
   q("profile-avatar").textContent=Array.from(name).slice(0,1).join("").toUpperCase();
 }
 function profileMessage(text,error=false){q("profile-result").textContent=text;q("profile-result").classList.toggle("error",error);}
-function clearPrivate() { resetStorageTest(); resetLicenses(); q("admin-panel").hidden=true; q("admin-rows").replaceChildren(); q("admin-result").textContent=""; q("admin-result").classList.toggle("error",false); adminPage=0;adminRequest++;adminBusy=false;q("admin-filter").value="all";q("admin-filter").disabled=false;q("refresh").disabled=false;q("admin-prev").disabled=true;q("admin-next").disabled=true; for(const key of Object.keys(betaLabels))q("count-"+key).textContent="—";q("admin-page").textContent="1"; showApplication(null); q("name").textContent=""; q("user-id").textContent=""; q("beta-card").hidden=true; q("profile-settings").open=false; q("profile-name").value=""; q("avatar-theme").value="violet"; q("profile-avatar").textContent="E"; q("profile-avatar").dataset.theme="violet"; profileMessage("");}
+function clearPrivate() { resetStorageTest(); resetLicenses(); resetBetaRelease(); q("admin-panel").hidden=true; q("admin-rows").replaceChildren(); q("admin-result").textContent=""; q("admin-result").classList.toggle("error",false); adminPage=0;adminRequest++;adminBusy=false;q("admin-filter").value="all";q("admin-filter").disabled=false;q("refresh").disabled=false;q("admin-prev").disabled=true;q("admin-next").disabled=true; for(const key of Object.keys(betaLabels))q("count-"+key).textContent="—";q("admin-page").textContent="1"; showApplication(null); q("name").textContent=""; q("user-id").textContent=""; q("beta-card").hidden=true; q("profile-settings").open=false; q("profile-name").value=""; q("avatar-theme").value="violet"; q("profile-avatar").textContent="E"; q("profile-avatar").dataset.theme="violet"; profileMessage("");}
 function check(result) {if(result.error) throw result.error; return result.data;}
 function adminMessage(text,error=false){q("admin-result").textContent=text;q("admin-result").classList.toggle("error",error);}
 function adminCard(item){
@@ -190,13 +191,13 @@ function renderOwnLicense(){
 async function refreshOwnLicense(){
   if(!client||!currentUser)return;
   const g=generation,r=++ownRequest,uid=currentUser.id,active=()=>g===generation&&r===ownRequest;
-  q("license-refresh").disabled=true;ownLoaded=false;ownLicense=null;renderOwnLicense();
+  q("license-refresh").disabled=true;ownLoaded=false;ownLicense=null;renderOwnLicense();resetBetaRelease();
   try{
     const [license,application]=await Promise.all([client.from("echo_beta_licenses").select(licenseFields).eq("user_id",uid).maybeSingle(),client.from("beta_applications").select(betaFields).eq("user_id",uid).maybeSingle()]);
     if(!active())return;
     ownAppStatus=check(application)?.status??null;ownLicense=check(license);ownLoaded=true;renderOwnLicense();
   }catch{if(active()){q("license-state").textContent="Не удалось проверить";q("license-detail").textContent="Повтори запрос позже.";}}
-  finally{if(active())q("license-refresh").disabled=false;}
+  finally{if(active()){q("license-refresh").disabled=false;await refreshBetaRelease();}}
 }
 function licenseAdminMessage(value,error=false){q("license-admin-result").textContent=value;q("license-admin-result").classList.toggle("error",error);}
 function licenseRow(item,application){
@@ -283,6 +284,87 @@ q("license-admin-refresh").addEventListener("click",()=>refreshLicenses());
 q("license-prev").addEventListener("click",()=>{if(!licenseBusy&&licensePage>0){licensePage--;refreshLicenses();}});
 q("license-next").addEventListener("click",()=>{if(!licenseBusy){licensePage++;refreshLicenses();}});
 
+let releaseRequest=0,releaseMeta=null,releaseAbort=null,releaseBusy=false;
+const releaseFields="version,object_path,sha256,size_bytes,published_at";
+function releaseStatus(label,kind,detail){
+  q("release-status").textContent=label;q("release-status").dataset.status=kind;
+  q("release-detail").textContent=detail;
+}
+function resetBetaRelease(){
+  releaseRequest++;releaseAbort?.abort();releaseAbort=null;releaseBusy=false;releaseMeta=null;
+  q("release-download").hidden=true;q("release-download").disabled=true;
+  q("release-refresh").disabled=false;q("release-sha").textContent="";q("release-info").hidden=true;
+  q("release-result").textContent="";q("release-result").classList.remove("error");
+  releaseStatus("Проверяем…","pending","Проверяем допуск и текущую сборку.");
+}
+function releaseAllowed(){return ownLoaded&&ownAppStatus==="approved"&&ownLicense&&ownLicense.blocked===false;}
+function validRelease(r){
+  return !!r&&typeof r.version==="string"&&/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(r.version)&&
+    typeof r.object_path==="string"&&/^releases\/[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*\.(exe|msi|zip)$/.test(r.object_path)&&
+    r.object_path.split("/")[1]===r.version&&/^[a-f0-9]{64}$/.test(r.sha256)&&
+    Number.isSafeInteger(Number(r.size_bytes))&&Number(r.size_bytes)>0&&Number.isFinite(Date.parse(r.published_at));
+}
+function releaseMessage(value,error=false){q("release-result").textContent=value;q("release-result").classList.toggle("error",error);}
+async function refreshBetaRelease(){
+  resetBetaRelease();if(!currentUser||!client)return;
+  if(!ownLoaded){releaseStatus("Не удалось проверить","pending","Обнови статус лицензии и повтори запрос.");return;}
+  if(!releaseAllowed()){
+    releaseStatus("Нет доступа","rejected",ownLicense?.blocked?"Лицензия заблокирована.":ownAppStatus!=="approved"?"Для загрузки нужна одобренная заявка.":"Дождись выдачи лицензии администратором.");return;
+  }
+  const g=generation,r=releaseRequest,active=()=>g===generation&&r===releaseRequest;
+  q("release-refresh").disabled=true;
+  try{
+    const data=check(await client.from("echo_beta_releases").select(releaseFields).eq("published",true).maybeSingle());
+    if(!active())return;
+    if(!data){releaseStatus("Готовим сборку","pending","Официальный установщик ещё не опубликован. Следи за новостями ECHO.");return;}
+    if(!validRelease(data))throw Error("Invalid release metadata");
+    releaseMeta=data;releaseStatus("Доступна бета-версия","approved","ECHO "+data.version+" · Windows");
+    const bytes=Number(data.size_bytes);
+    q("release-size").textContent=(bytes/1048576).toLocaleString("ru-RU",{maximumFractionDigits:2})+" МиБ · "+new Date(data.published_at).toLocaleDateString("ru-RU");
+    q("release-sha").textContent=data.sha256;q("release-info").hidden=false;
+    q("release-download").hidden=false;q("release-download").disabled=false;
+  }catch{if(active()){releaseStatus("Не удалось проверить","pending","Обнови список сборок немного позже.");}}
+  finally{if(active())q("release-refresh").disabled=false;}
+}
+async function downloadBetaRelease(){
+  if(!currentUser||!client||releaseBusy||!releaseAllowed()||!validRelease(releaseMeta))return;
+  const r=releaseRequest,g=generation,uid=currentUser.id,meta=releaseMeta,active=()=>r===releaseRequest&&g===generation&&currentUser?.id===uid;
+  const ctrl=new AbortController();releaseAbort=ctrl;releaseBusy=true;q("release-download").disabled=true;
+  releaseMessage("Проверяем допуск…");
+  try{
+    const {session}=check(await client.auth.getSession());
+    if(!active())return;
+    if(!session?.access_token||session.user?.id!==uid)throw Error("Session missing");
+    const {user}=check(await client.auth.getUser(session.access_token));if(!active())return;if(user?.id!==uid)throw Error("Session mismatch");
+    const freshRelease=async()=>{
+      const [lic,app,rel]=await Promise.all([
+        client.from("echo_beta_licenses").select("blocked").eq("user_id",uid).maybeSingle(),
+        client.from("beta_applications").select("status").eq("user_id",uid).maybeSingle(),
+        client.from("echo_beta_releases").select(releaseFields).eq("published",true).eq("version",meta.version).maybeSingle()
+      ]);
+      const l=check(lic),a=check(app),v=check(rel);
+      if(!l||l.blocked!==false||a?.status!=="approved"||!validRelease(v)||v.object_path!==meta.object_path||v.sha256!==meta.sha256||Number(v.size_bytes)!==Number(meta.size_bytes))throw Error("Access or release changed");
+    };
+    await freshRelease();if(!active())return;
+    const url=cfg.url.replace(/\/$/,"")+"/storage/v1/object/authenticated/echo-beta/"+meta.object_path.split("/").map(encodeURIComponent).join("/")+"?cacheNonce="+encodeURIComponent(crypto.randomUUID());
+    releaseMessage("Загружаем официальный установщик…");
+    const res=await fetch(url,{headers:{apikey:cfg.publishableKey,Authorization:"Bearer "+session.access_token},credentials:"omit",cache:"no-store",redirect:"error",signal:ctrl.signal});
+    if(!active())return;if(!res.ok)throw Error("Download denied");
+    const bytes=await res.arrayBuffer();if(!active())return;
+    if(bytes.byteLength!==Number(meta.size_bytes))throw Error("Wrong file size");
+    releaseMessage("Проверяем контрольную сумму SHA-256…");
+    const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
+    if(!active())return;
+    if(digest!==meta.sha256)throw Error("Wrong SHA-256");
+    await freshRelease();if(!active())return;
+    const blob=new Blob([bytes],{type:"application/octet-stream"}),localUrl=URL.createObjectURL(blob);
+    const link=document.createElement("a");link.href=localUrl;link.download=meta.object_path.split("/").pop();document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(localUrl),60000);
+    releaseMessage("Контрольная сумма совпала. Браузеру передан проверенный файл.");
+  }catch{if(active())releaseMessage("Загрузка не выполнена: доступ, размер или контрольная сумма не подтверждены. Обнови статус и попробуй снова.",true);}
+  finally{if(active()){releaseBusy=false;releaseAbort=null;q("release-download").disabled=false;}}
+}
+q("release-refresh").addEventListener("click",refreshOwnLicense);
+q("release-download").addEventListener("click",downloadBetaRelease);
 const testMode=new URLSearchParams(location.search).get("storage-test")==="1";
 function resetStorageTest(){
   q("storage-test-run").disabled=false;
