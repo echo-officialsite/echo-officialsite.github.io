@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow"><meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
+<title>ECHO — автономный прототип бета-заявки</title><link rel="stylesheet" href="style.css">
+<script src="mock.js" defer></script><script src="ui.js" defer></script></head>
+<body><main>
+<header><p class="eyebrow">ECHO / ЛАБОРАТОРИЯ</p><h1>Бета-заявка без аккаунта</h1>
+<p class="notice"><strong>Не работает с реальным сайтом.</strong> Автономный макет для проверки сценариев. Не вводи личные данные и не используй реальные коды. Все тестовые записи исчезают при обновлении страницы. Фактическая регистрация приостановлена.</p>
+<p>Будущая версия не потребует имя, почту, Discord или идентификатор ПК. Полную анонимность нельзя гарантировать: сетевые сервисы могут регистрировать IP. Перед реальным запуском нужны юридическое решение и проверенная инфраструктура в РФ.</p></header>
+<section class="card"><h2>1. Создать тестовую заявку</h2><p>Номер и секрет генерируются на устройстве. После закрытия вкладки восстановить секрет не получится.</p>
+<button type="button" id="create">Создать тестовую заявку</button>
+<div id="credentials" hidden><label>Номер (128 бит)<input id="created-id" readonly autocomplete="off"></label>
+<label>Секрет (256 бит)<input id="created-secret" readonly autocomplete="off"></label>
+<button type="button" class="secondary" id="hide-credentials">Скрыть и очистить коды</button></div></section>
+<section class="card"><h2>2. Проверить статус</h2><form id="lookup" autocomplete="off">
+<label>Номер заявки<input id="id" maxlength="32" required autocomplete="off" spellcheck="false" autocapitalize="off"></label>
+<label>Секретный код<input id="secret" type="password" maxlength="64" required autocomplete="off" spellcheck="false" autocapitalize="off"></label>
+<div class="actions"><button type="submit">Проверить</button><button type="button" class="secondary" id="issue">Создать тестовое приглашение</button></div>
+</form>
+<div id="invite-result" hidden><label>Одноразовый код приглашения<input id="new-invite" readonly autocomplete="off"></label><button type="button" id="hide-invite" class="secondary">Скрыть и очистить</button></div>
+<form id="redeem" autocomplete="off"><label>Код приглашения<input id="invite" type="password" maxlength="64" required autocomplete="off" spellcheck="false" autocapitalize="off"></label><button type="submit">Проверить одноразовое приглашение</button></form>
+<p class="hint">В тесте нет установщика. В будущей версии допуск выдаётся вручную, а приглашение ограничено по сроку и используется один раз.</p></section>
+<section class="card admin"><h2>3. Роль оператора (только симуляция)</h2><p>Локальный список тестовых номеров. Это не административный доступ на действующем сайте. Секреты не показываются.</p>
+<button type="button" class="secondary" id="admin-refresh">Показать тестовые заявки</button><div id="admin-list"></div></section>
+<output id="result" aria-live="polite" role="status">Макет готов.</output></main></body></html>
