@@ -29,7 +29,7 @@ function renderProfile(user){
   q("profile-avatar").textContent=Array.from(name).slice(0,1).join("").toUpperCase();
 }
 function profileMessage(text,error=false){q("profile-result").textContent=text;q("profile-result").classList.toggle("error",error);}
-function clearPrivate() { resetStorageTest(); resetLicenses(); resetBetaRelease(); q("admin-panel").hidden=true; q("admin-rows").replaceChildren(); q("admin-result").textContent=""; q("admin-result").classList.toggle("error",false); adminPage=0;adminRequest++;adminBusy=false;q("admin-filter").value="all";q("admin-filter").disabled=false;q("refresh").disabled=false;q("admin-prev").disabled=true;q("admin-next").disabled=true; for(const key of Object.keys(betaLabels))q("count-"+key).textContent="—";q("admin-page").textContent="1"; showApplication(null); q("name").textContent=""; q("user-id").textContent=""; q("beta-card").hidden=true; q("profile-settings").open=false; q("profile-name").value=""; q("avatar-theme").value="violet"; q("profile-avatar").textContent="E"; q("profile-avatar").dataset.theme="violet"; profileMessage("");}
+function clearPrivate() { resetStorageTest(); resetLicenses(); resetBetaRelease(); resetReleaseAdmin(); q("admin-panel").hidden=true; q("admin-rows").replaceChildren(); q("admin-result").textContent=""; q("admin-result").classList.toggle("error",false); adminPage=0;adminRequest++;adminBusy=false;q("admin-filter").value="all";q("admin-filter").disabled=false;q("refresh").disabled=false;q("admin-prev").disabled=true;q("admin-next").disabled=true; for(const key of Object.keys(betaLabels))q("count-"+key).textContent="—";q("admin-page").textContent="1"; showApplication(null); q("name").textContent=""; q("user-id").textContent=""; q("beta-card").hidden=true; q("profile-settings").open=false; q("profile-name").value=""; q("avatar-theme").value="violet"; q("profile-avatar").textContent="E"; q("profile-avatar").dataset.theme="violet"; profileMessage("");}
 function check(result) {if(result.error) throw result.error; return result.data;}
 function adminMessage(text,error=false){q("admin-result").textContent=text;q("admin-result").classList.toggle("error",error);}
 function adminCard(item){
@@ -53,7 +53,7 @@ async function refreshAdmin(notice="") {
   try{
     const membership=check(await client.from("echo_admins").select("user_id").eq("user_id",currentUser.id).maybeSingle());
     if(!active())return;
-    if(!membership){isAdmin=false;q("admin-rows").replaceChildren();q("admin-panel").hidden=true;q("license-admin").hidden=true;return;}
+    if(!membership){isAdmin=false;q("admin-rows").replaceChildren();q("admin-panel").hidden=true;q("license-admin").hidden=true;q("release-admin").hidden=true;return;}
     const keys=Object.keys(betaLabels);
     const countResults=await Promise.all(keys.map(status=>client.from("beta_applications").select("user_id",{count:"exact",head:true}).eq("status",status)));
     if(!active())return;
@@ -105,8 +105,8 @@ async function load(session) {
     if(g!==generation)return;
     const existing=check(application); isAdmin=!!check(admin);
     showApplication(existing); q("beta-card").hidden=false; q("admin-panel").hidden=!isAdmin;
-    q("license-card").hidden=false; q("license-admin").hidden=!isAdmin;
-    const tasks=[refreshOwnLicense()];if(isAdmin)tasks.push(refreshAdmin(),refreshLicenses());await Promise.all(tasks);
+    q("license-card").hidden=false; q("license-admin").hidden=!isAdmin;q("release-admin").hidden=!isAdmin;
+    const tasks=[refreshOwnLicense()];if(isAdmin)tasks.push(refreshAdmin(),refreshLicenses(),refreshReleaseAdmin());await Promise.all(tasks);
   } catch {if(g===generation){if(!currentUser){loadingUserId=null;q("guest").hidden=false;}message("Не удалось полностью открыть кабинет. Попробуйте обновить страницу.",true);}}
 }
 q("login-form").addEventListener("submit",async e=>{
@@ -223,7 +223,7 @@ async function refreshLicenses(notice=""){
   try{
     const member=check(await client.from("echo_admins").select("user_id").eq("user_id",currentUser.id).maybeSingle());
     if(!active())return;
-    if(!member){isAdmin=false;q("license-admin-rows").replaceChildren();q("license-admin").hidden=true;q("admin-panel").hidden=true;return;}
+    if(!member){isAdmin=false;q("license-admin-rows").replaceChildren();q("license-admin").hidden=true;q("admin-panel").hidden=true;q("release-admin").hidden=true;return;}
     const result=await client.from("echo_beta_licenses").select("user_id",{count:"exact",head:true});check(result);
     if(!active())return;
     if(!Number.isInteger(result.count))throw Error("Missing count");
@@ -365,6 +365,62 @@ async function downloadBetaRelease(){
 }
 q("release-refresh").addEventListener("click",refreshOwnLicense);
 q("release-download").addEventListener("click",downloadBetaRelease);
+let releaseAdminRequest=0,releaseAdminBusy=false;
+function releaseAdminMessage(value,error=false){q("release-admin-result").textContent=value;q("release-admin-result").classList.toggle("error",error);}
+function resetReleaseAdmin(){
+  releaseAdminRequest++;releaseAdminBusy=false;q("release-admin").hidden=true;q("release-admin-rows").replaceChildren();
+  q("release-admin-form").reset();q("release-admin-details").open=false;q("release-admin-refresh").disabled=false;q("release-admin-publish").disabled=false;releaseAdminMessage("");
+}
+function releaseAdminRow(item){
+  const card=document.createElement("article");card.className="admin-application";
+  const info=document.createElement("div");info.className="license-info";
+  const title=document.createElement("strong");title.textContent="ECHO "+item.version;
+  const path=document.createElement("small");path.textContent=item.object_path;
+  const size=document.createElement("small");size.textContent=(Number(item.size_bytes)/1048576).toLocaleString("ru-RU",{maximumFractionDigits:2})+" МиБ"+(item.published_at?" · "+new Date(item.published_at).toLocaleString("ru-RU"):"");
+  info.append(title,path,size);
+  const badge=document.createElement("span");badge.className="beta-status";badge.dataset.status=item.published?"approved":"pending";badge.textContent=item.published?"Опубликована":"Скрыта";
+  const controls=document.createElement("div");controls.className="admin-controls";
+  const button=document.createElement("button");button.type="button";button.dataset.action=item.published?"rejected":"approved";button.textContent=item.published?"Снять с публикации":"Опубликовать снова";button.addEventListener("click",()=>manageBetaRelease(item,!item.published));
+  controls.append(button);card.append(info,badge,controls);return card;
+}
+async function refreshReleaseAdmin(notice="",isError=false){
+  if(!client||!isAdmin||!currentUser||releaseAdminBusy)return;
+  const g=generation,r=++releaseAdminRequest,active=()=>g===generation&&r===releaseAdminRequest&&isAdmin;
+  q("release-admin-refresh").disabled=true;releaseAdminMessage("Загружаем релизы…");
+  try{
+    const member=check(await client.from("echo_admins").select("user_id").eq("user_id",currentUser.id).maybeSingle());
+    if(!active())return;
+    if(!member){isAdmin=false;q("release-admin").hidden=true;q("license-admin").hidden=true;q("admin-panel").hidden=true;return;}
+    const rows=check(await client.from("echo_beta_releases").select(releaseFields+",published").order("published",{ascending:false}).order("published_at",{ascending:false,nullsFirst:false}).limit(30));
+    if(!active())return;
+    q("release-admin-rows").replaceChildren(...rows.map(releaseAdminRow));
+    releaseAdminMessage(notice||(rows.length?"Версий: "+rows.length:"Релизы ещё не добавлены."),isError);
+  }catch{if(active()){q("release-admin-rows").replaceChildren();releaseAdminMessage("Не удалось загрузить список релизов.",true);}}
+  finally{if(active())q("release-admin-refresh").disabled=false;}
+}
+async function manageBetaRelease(item,publish){
+  if(!isAdmin||!currentUser||!client||releaseAdminBusy)return;
+  if(publish&&!validRelease({...item,published_at:new Date().toISOString()})){releaseAdminMessage("Проверь номер версии, имя файла, размер и SHA-256.",true);return;}
+  if(!confirm((publish?"Опубликовать ECHO "+item.version+"? Предыдущая активная сборка будет скрыта.":"Закрыть скачивание ECHO "+item.version+"? Файл не будет удалён.")))return;
+  const g=generation;releaseAdminBusy=true;releaseAdminRequest++;
+  const buttons=[q("release-admin-publish"),q("release-admin-refresh"),...q("release-admin-rows").querySelectorAll("button")];buttons.forEach(b=>b.disabled=true);
+  let notice="",failed=false;
+  try{
+    const result=check(await client.rpc("echo_admin_manage_release",{p_version:item.version,p_path:publish?item.object_path:null,p_sha256:publish?item.sha256:null,p_size_bytes:publish?Number(item.size_bytes):null,p_publish:publish}));
+    if(result!==true)throw Error("Release rejected");
+    notice=publish?"Сборка опубликована.":"Скачивание закрыто.";
+    if(g===generation&&publish)q("release-admin-form").reset();
+  }catch{failed=true;notice="Операция отклонена. Проверь существование файла, точный размер, неизменность версии и права администратора.";}
+  finally{if(g===generation){releaseAdminBusy=false;buttons.forEach(b=>b.disabled=false);await Promise.all([refreshReleaseAdmin(notice,failed),refreshBetaRelease()]);}}
+}
+q("release-admin-refresh").addEventListener("click",()=>refreshReleaseAdmin());
+q("release-admin-form").addEventListener("submit",e=>{
+  e.preventDefault();if(!isAdmin)return;
+  const version=q("release-admin-version").value.trim(),filename=q("release-admin-filename").value.trim();
+  const sha=q("release-admin-sha").value.trim().toLowerCase(),size=Number(q("release-admin-size").value);
+  if(!/^[A-Za-z0-9][A-Za-z0-9._-]*\.(exe|msi|zip)$/.test(filename)){releaseAdminMessage("Укажи имя файла с расширением .exe, .msi или .zip.",true);return;}
+  void manageBetaRelease({version,object_path:"releases/"+version+"/"+filename,sha256:sha,size_bytes:size},true);
+});
 const testMode=new URLSearchParams(location.search).get("storage-test")==="1";
 function resetStorageTest(){
   q("storage-test-run").disabled=false;
