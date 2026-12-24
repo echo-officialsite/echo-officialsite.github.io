@@ -45,12 +45,12 @@ q("request-form").addEventListener("submit",async event=>{
  if(!captchaToken){status("Пройди проверку безопасности.",true);return;}
  const proof=captchaToken;captchaToken=null;busy=true;syncSubmit();status("Передаём запрос…");
  try{
-  const result=await fetch("https://d5d6bnjphllbokbgl119.pzzsjmlr.apigw.yandexcloud.net/auth",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({email:q("recovery-email").value.trim(),kind:"signup",captcha_token:proof}),credentials:"omit",cache:"no-store",referrerPolicy:"no-referrer",signal:AbortSignal.timeout(25000)});
+  const result=await fetch("https://d5d6bnjphllbokbgl119.pzzsjmlr.apigw.yandexcloud.net/auth",{method:"POST",headers:{"Content-Type":"text/plain;charset=UTF-8"},body:JSON.stringify({email:q("recovery-email").value.trim(),kind:"signup",captcha_token:proof}),credentials:"omit",cache:"no-store",referrerPolicy:"no-referrer",signal:AbortSignal.timeout(25000)});
   if(result.status===429){status("Слишком много запросов. Попробуй немного позже.",true);return;}
   const data=await result.json();
   if(!result.ok||data.ok!==true){status("Не удалось принять запрос. Попробуй позже или обратись в поддержку.",true);}
   else{status("Если запрос принят, приглашение придёт в течение 5–10 минут. Проверь входящие и спам. Если аккаунт уже создан, перейди ко входу или обратись в поддержку.");}
- }catch{status("Не удалось выполнить запрос. Проверь подключение и повтори позже.",true);}
+ }catch{status("Сервис временно недоступен или достигнут лимит запросов. Подожди и попробуй снова.",true);}
  finally{busy=false;resetCaptcha();}
 });
 q("password-form").addEventListener("submit",async event=>{
