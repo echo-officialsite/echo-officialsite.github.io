@@ -1,6 +1,4 @@
 User-agent: *
-Disallow: /account.html
-Disallow: /register.html
-Disallow: /recovery.html
+Allow: /
 
 Sitemap: https://echo-officialsite.github.io/sitemap.xml
