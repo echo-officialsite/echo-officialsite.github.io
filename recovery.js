@@ -3,20 +3,53 @@
 const q=id=>document.getElementById(id);
 const status=(message,error=false)=>{q("recovery-status").textContent=message;q("recovery-status").classList.toggle("error",error);};
 let {token,invalid}=window.takeEchoRecoveryLink();
-let verified=false,busy=false;
+let verified=false,busy=false,captchaToken=null,widgetId=null,loadingCaptcha=false;
 const cfg=window.ECHO_CONFIG;
 if(!cfg?.url||!cfg?.publishableKey||!window.supabase){status("Не удалось подключиться. Попробуй позже.",true);return;}
 const client=window.supabase.createClient(cfg.url,cfg.publishableKey,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false,storageKey:"echo-recovery-ephemeral"}});
-const showRequest=()=>{q("request-panel").hidden=false;q("password-panel").hidden=true;q("request-submit").disabled=false;};
+const syncSubmit=()=>{q("request-submit").disabled=busy||!captchaToken;};
+const showRequest=()=>{q("password-form").reset();q("request-panel").hidden=false;q("password-panel").hidden=true;syncSubmit();};
+function resetCaptcha(){
+ captchaToken=null;syncSubmit();
+ try{if(widgetId!==null)window.smartCaptcha.reset(widgetId);}catch{}
+}
+function captchaError(){
+ loadingCaptcha=false;captchaToken=null;syncSubmit();
+ q("captcha-load").hidden=false;q("captcha-load").disabled=false;
+ status("Не удалось загрузить проверку безопасности. Попробуй снова.",true);
+}
+q("captcha-load").addEventListener("click",()=>{
+ if(loadingCaptcha||widgetId!==null)return;
+ loadingCaptcha=true;q("captcha-load").disabled=true;
+ window.echoRecoveryCaptchaReady=()=>{
+  try{
+   if(!window.smartCaptcha)throw new Error("Captcha unavailable");
+   widgetId=window.smartCaptcha.render("recovery-captcha",{
+    sitekey:"ysc1_laGS6rvJkuySEGSLPP97WlDQexeP860qyBeGdsBmd635ab84",
+    hl:"ru",callback:value=>{captchaToken=typeof value==="string"?value:null;syncSubmit();}
+   });
+   window.smartCaptcha.subscribe(widgetId,"token-expired",()=>{captchaToken=null;syncSubmit();status("Проверка истекла. Пройди её снова.",true);});
+   window.smartCaptcha.subscribe(widgetId,"network-error",()=>{captchaToken=null;syncSubmit();status("Ошибка проверки. Обнови страницу и попробуй снова.",true);});
+   q("captcha-load").hidden=true;loadingCaptcha=false;status("");
+  }catch{captchaError();}
+ };
+ const script=document.createElement("script");
+ script.src="https://smartcaptcha.cloud.yandex.ru/captcha.js?render=onload&onload=echoRecoveryCaptchaReady";
+ script.async=true;script.referrerPolicy="no-referrer";script.onerror=captchaError;
+ document.head.append(script);
+});
 if(token&&/^[a-zA-Z0-9_-]{32,256}$/.test(token)){q("password-panel").hidden=false;q("password-submit").disabled=false;status("");}
 else{showRequest();status(token||invalid?"Ссылка недействительна. Запроси новую.":"",!!(token||invalid));token=null;}
 q("request-form").addEventListener("submit",async event=>{
- event.preventDefault();if(busy)return;busy=true;q("request-submit").disabled=true;status("Отправляем запрос…");
- try{const result=await client.auth.resetPasswordForEmail(q("recovery-email").value.trim(),{redirectTo:new URL("recovery.html",location.href).href});
- if(result.error&&result.error.status===429){status("Слишком много запросов. Попробуй позже.",true);}
- else{status("Если аккаунт существует и подключён к почтовой отправке, письмо будет отправлено. Проверь входящие и спам.");}
+ event.preventDefault();if(busy)return;
+ if(!captchaToken){status("Пройди проверку безопасности.",true);return;}
+ const proof=captchaToken;captchaToken=null;busy=true;syncSubmit();status("Передаём запрос…");
+ try{
+  const result=await client.rpc("echo_request_recovery_v2",{p_email:q("recovery-email").value.trim(),p_captcha_token:proof});
+  if(result.error||result.data!==true){status("Не удалось принять запрос. Попробуй позже или обратись в поддержку.",true);}
+  else{status("Если аккаунт существует и запрос принят, письмо придёт в течение 5–10 минут. Проверь входящие и спам. Если письма нет, попробуй позже.");}
  }catch{status("Не удалось выполнить запрос. Проверь подключение и повтори позже.",true);}
- finally{busy=false;q("request-submit").disabled=false;}
+ finally{busy=false;resetCaptcha();}
 });
 q("password-form").addEventListener("submit",async event=>{
  event.preventDefault();if(busy)return;
