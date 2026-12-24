@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#080812"><meta name="description" content="Помощь участникам ECHO: вопросы, сообщения об ошибках и предложения.">
+<title>Поддержка — ECHO</title><link rel="icon" href="assets/logo.png"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="support.css">
+</head><body class="support-page">
+<header class="header"><div class="wrap nav"><a class="brand" href="index.html" aria-label="ECHO — главная"><img src="assets/logo.png" alt="ECHO"></a><a class="button small outline" href="account.html">Личный кабинет</a><a class="button small outline" href="index.html">На главную</a></div></header>
+<main class="wrap support">
+<section class="support-intro"><p class="eyebrow">Поддержка ECHO</p><h1>Помоги сделать <span>ECHO лучше.</span></h1><p>Нашёл ошибку на сайте, хочешь предложить новую функцию или столкнулся с проблемой в будущей тестовой сборке? Подготовь сообщение для команды проекта.</p></section>
+<div class="support-grid">
+<section class="support-card" aria-labelledby="report-title"><h2 id="report-title">Подготовить сообщение</h2><p>Заполни поля, скопируй готовый текст и отправь его в официальное сообщество. Форма сама ничего не отправляет.</p>
+<form id="report-form">
+<label for="kind">Тип обращения</label><select required id="kind"><option>Ошибка на сайте</option><option>Проблема в приложении</option><option>Вопрос о бета-тесте</option><option>Предложение</option><option>Другое</option></select>
+<label for="summary">Краткий заголовок</label><input id="summary" required maxlength="120" placeholder="Например, не открывается профиль">
+<label for="version">Версия ECHO или устройство / браузер (необязательно)</label><input id="version" maxlength="160" placeholder="Например, iPhone / Safari">
+<label for="description">Описание</label><textarea id="description" required rows="5" maxlength="2000" placeholder="Что произошло? Что ожидалось?"></textarea>
+<label for="steps">Как повторить проблему (необязательно)</label><textarea id="steps" rows="3" maxlength="1500" placeholder="1. Открыть страницу…"></textarea>
+<p class="support-note">Не указывай пароли, ключи, данные лицензий, личные данные и закрытые ссылки. Скриншоты предварительно проверь на наличие конфиденциальной информации.</p>
+<button class="button primary" type="submit">Подготовить текст</button></form>
+<div id="report-output" hidden><label for="report-text">Готовое сообщение</label><textarea readonly id="report-text" rows="9"></textarea><button type="button" class="button outline" id="copy-report">Скопировать сообщение</button><p role="status" id="report-status" aria-live="polite"></p><a class="button primary" href="https://discord.gg/utNSVm4Kf" target="_blank" rel="noopener noreferrer">Открыть Discord ECHO</a><p class="support-note">Отправь текст вручную в подходящий канал. Сообщение не считается отправленным до этого шага.</p></div>
+<noscript><p>Для подготовки текста включи JavaScript или отправь сообщение вручную в Discord.</p></noscript>
+</section>
+<aside class="support-side"><section class="support-card"><p class="eyebrow">Перед обращением</p><h2>Проверь статус проекта</h2><p>Приложение ещё разрабатывается. Дата начала тестирования не объявлена, установщик пока недоступен.</p><a class="button outline" href="news.html">Новости и обновления</a><a class="button outline" href="index.html#faq">Частые вопросы</a></section>
+<section class="support-card"><p class="eyebrow">Закрытая бета</p><h2>Как участвовать</h2><ol><li>Войти в личный кабинет, когда доступ к аккаунту предоставлен.</li><li>Оставить предварительную заявку.</li><li>Дождаться отбора и объявления о начале тестирования.</li><li>При допуске загружать сборки только из личного кабинета и не распространять их.</li></ol><a class="button outline" href="account.html">Статус заявки</a></section>
+<section class="support-card"><p class="eyebrow">Сообщество</p><h2>Официальные каналы</h2><a class="button outline" href="https://discord.gg/utNSVm4Kf" target="_blank" rel="noopener noreferrer">Discord ECHO</a><a class="button outline" href="https://t.me/echo_project_official" target="_blank" rel="noopener noreferrer">Telegram — новости</a></section></aside>
+</div></main>
+<footer class="wrap footer"><div><a class="brand" href="index.html"><img src="assets/logo.png" alt="ECHO"></a><p>Твой компьютер под контролем.</p></div><div class="footlinks"><a href="index.html">На главную</a><a href="news.html">Новости</a><a href="account.html">Личный кабинет</a></div><small>© 2026 ECHO Project</small></footer>
+<script src="support.js" defer></script></body></html>
