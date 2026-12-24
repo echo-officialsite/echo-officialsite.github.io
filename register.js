@@ -45,9 +45,11 @@ q("request-form").addEventListener("submit",async event=>{
  if(!captchaToken){status("Пройди проверку безопасности.",true);return;}
  const proof=captchaToken;captchaToken=null;busy=true;syncSubmit();status("Передаём запрос…");
  try{
-  const result=await client.rpc("echo_request_signup",{p_email:q("recovery-email").value.trim(),p_captcha_token:proof});
-  if(result.error||result.data!==true){status("Не удалось принять запрос. Попробуй позже или обратись в поддержку.",true);}
-  else{status("Если тестовый доступ разрешён, приглашение придёт в течение 5–10 минут. Проверь входящие и спам. Если аккаунт уже создан, перейди ко входу или обратись в поддержку.");}
+  const result=await fetch("https://d5d6bnjphllbokbgl119.pzzsjmlr.apigw.yandexcloud.net/auth",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({email:q("recovery-email").value.trim(),kind:"signup",captcha_token:proof}),credentials:"omit",cache:"no-store",referrerPolicy:"no-referrer",signal:AbortSignal.timeout(25000)});
+  if(result.status===429){status("Слишком много запросов. Попробуй немного позже.",true);return;}
+  const data=await result.json();
+  if(!result.ok||data.ok!==true){status("Не удалось принять запрос. Попробуй позже или обратись в поддержку.",true);}
+  else{status("Если запрос принят, приглашение придёт в течение 5–10 минут. Проверь входящие и спам. Если аккаунт уже создан, перейди ко входу или обратись в поддержку.");}
  }catch{status("Не удалось выполнить запрос. Проверь подключение и повтори позже.",true);}
  finally{busy=false;resetCaptcha();}
 });
