@@ -9,7 +9,19 @@ function showApplication(data) {
   if(data) q("contact").textContent="Discord: "+data.discord;
   else {q("contact").textContent=""; q("beta-form").reset();}
 }
-function clearPrivate() {q("admin-panel").hidden=true; q("admin-rows").replaceChildren(); q("admin-result").textContent=""; showApplication(null); q("name").textContent=""; q("user-id").textContent=""; q("beta-card").hidden=true;}
+const avatarThemes=new Set(["violet","lime","blue","gray"]);
+function renderProfile(user){
+  const meta=user?.user_metadata||{};
+  const name=[meta.echo_display_name,meta.full_name,meta.name,meta.preferred_username].find(v=>typeof v==="string"&&v.trim())?.trim().slice(0,32)||"Участник ECHO";
+  const theme=avatarThemes.has(meta.echo_avatar)?meta.echo_avatar:"violet";
+  q("name").textContent=name;
+  q("profile-name").value=name;
+  q("avatar-theme").value=theme;
+  q("profile-avatar").dataset.theme=theme;
+  q("profile-avatar").textContent=Array.from(name).slice(0,1).join("").toUpperCase();
+}
+function profileMessage(text,error=false){q("profile-result").textContent=text;q("profile-result").classList.toggle("error",error);}
+function clearPrivate() {q("admin-panel").hidden=true; q("admin-rows").replaceChildren(); q("admin-result").textContent=""; showApplication(null); q("name").textContent=""; q("user-id").textContent=""; q("beta-card").hidden=true; q("profile-settings").open=false; q("profile-name").value=""; q("avatar-theme").value="violet"; q("profile-avatar").textContent="E"; q("profile-avatar").dataset.theme="violet"; profileMessage("");}
 function check(result) {if(result.error) throw result.error; return result.data;}
 async function refreshAdmin() {
   if(!isAdmin || !currentUser) return;
@@ -30,8 +42,7 @@ async function load(session) {
     const {user}=check(await client.auth.getUser());
     if(g!==generation)return;
     currentUser=user;
-    const meta=user.user_metadata||{};
-    q("name").textContent=String(meta.full_name||meta.name||meta.preferred_username||"Участник ECHO");
+    renderProfile(user);
     q("user-id").textContent=user.id;
     q("guest").hidden=true; q("member").hidden=false;
     const [application,admin]=await Promise.all([
@@ -56,6 +67,21 @@ q("login-form").addEventListener("submit",async e=>{
     await load(session);
   }catch{message("Не удалось войти. Проверьте почту и пароль или попробуйте позже.",true);}
   finally{q("password").value="";btn.disabled=false;}
+});
+q("profile-form").addEventListener("submit",async e=>{
+  e.preventDefault(); if(!client||!currentUser)return;
+  const btn=q("profile-save"),name=q("profile-name").value.trim(),theme=q("avatar-theme").value;
+  if(btn.disabled)return;
+  if(name.length<2||name.length>32||/[\u0000-\u001f\u007f]/.test(name)||!avatarThemes.has(theme)){profileMessage("Имя должно содержать от 2 до 32 символов. Выберите стиль аватара.",true);return;}
+  const g=generation,userId=currentUser.id;
+  btn.disabled=true;profileMessage("Сохраняем профиль…");
+  try{
+    const {user}=check(await client.auth.updateUser({data:{echo_display_name:name,echo_avatar:theme}}));
+    if(g===generation&&user?.id===userId&&currentUser?.id===userId){
+      currentUser=user;renderProfile(user);profileMessage("Профиль сохранён.");
+    }
+  }catch{if(g===generation)profileMessage("Не удалось сохранить профиль. Попробуйте позже.",true);}
+  finally{btn.disabled=false;}
 });
 q("logout").addEventListener("click",async()=>{if(!client)return;try{check(await client.auth.signOut());await load(null);}catch{message("Не удалось выйти. Попробуйте позже.",true);}});
 q("beta-form").addEventListener("submit",async e=>{
@@ -87,6 +113,7 @@ async function start(){
     const {session}=check(await client.auth.getSession()); await load(session);
     client.auth.onAuthStateChange((event,session)=>{
       if(["SIGNED_IN","SIGNED_OUT","USER_UPDATED"].includes(event))setTimeout(()=>{
+        if(event==="USER_UPDATED"&&currentUser&&session?.user?.id===currentUser.id){currentUser=session.user;renderProfile(currentUser);return;}
         if(event==="USER_UPDATED" || (session?.user?.id??null)!==loadingUserId)load(session);
       },0);
     });
