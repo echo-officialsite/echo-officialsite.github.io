@@ -3,11 +3,17 @@ const q = id => document.getElementById(id);
 const message = (value, error=false) => {q("status").textContent=value; q("status").classList.toggle("error",error);};
 const cfg=window.ECHO_CONFIG || {};
 let client, currentUser=null, isAdmin=false, generation=0, loadingUserId=null;
+const betaLabels={pending:"На рассмотрении",approved:"Одобрена",rejected:"Отклонена"};
+const betaDetails={pending:"Заявка получена. Дождись решения команды ECHO.",approved:"Твоя заявка одобрена! Следи за объявлениями о тестовой сборке.",rejected:"Заявка не одобрена. Следи за новостями следующих этапов тестирования."};
+const betaStatus=value=>Object.hasOwn(betaLabels,value)?value:"pending";
+let adminPage=0,adminRequest=0,adminBusy=false;
+const PAGE_SIZE=20;
+const betaFields="user_id,discord,created_at,status";
 function showApplication(data) {
   q("beta-form").hidden=!!data;
   q("application").hidden=!data;
-  if(data) q("contact").textContent="Discord: "+data.discord;
-  else {q("contact").textContent=""; q("beta-form").reset();}
+  if(data){const status=betaStatus(data.status);q("contact").textContent="Discord: "+data.discord;q("application-status").textContent=betaLabels[status];q("application-status").dataset.status=status;q("application-detail").textContent=betaDetails[status];}
+  else {q("contact").textContent="";q("application-detail").textContent="";q("application-result").textContent="";q("beta-form").reset();}
 }
 const avatarThemes=new Set(["violet","lime","blue","gray"]);
 function renderProfile(user){
@@ -21,18 +27,62 @@ function renderProfile(user){
   q("profile-avatar").textContent=Array.from(name).slice(0,1).join("").toUpperCase();
 }
 function profileMessage(text,error=false){q("profile-result").textContent=text;q("profile-result").classList.toggle("error",error);}
-function clearPrivate() {q("admin-panel").hidden=true; q("admin-rows").replaceChildren(); q("admin-result").textContent=""; showApplication(null); q("name").textContent=""; q("user-id").textContent=""; q("beta-card").hidden=true; q("profile-settings").open=false; q("profile-name").value=""; q("avatar-theme").value="violet"; q("profile-avatar").textContent="E"; q("profile-avatar").dataset.theme="violet"; profileMessage("");}
+function clearPrivate() {q("admin-panel").hidden=true; q("admin-rows").replaceChildren(); q("admin-result").textContent=""; q("admin-result").classList.toggle("error",false); adminPage=0;adminRequest++;adminBusy=false;q("admin-filter").value="all";q("admin-filter").disabled=false;q("refresh").disabled=false;q("admin-prev").disabled=true;q("admin-next").disabled=true; for(const key of Object.keys(betaLabels))q("count-"+key).textContent="—";q("admin-page").textContent="1"; showApplication(null); q("name").textContent=""; q("user-id").textContent=""; q("beta-card").hidden=true; q("profile-settings").open=false; q("profile-name").value=""; q("avatar-theme").value="violet"; q("profile-avatar").textContent="E"; q("profile-avatar").dataset.theme="violet"; profileMessage("");}
 function check(result) {if(result.error) throw result.error; return result.data;}
-async function refreshAdmin() {
-  if(!isAdmin || !currentUser) return;
-  const g=generation, btn=q("refresh"); btn.disabled=true;
-  try {
-    const rows=check(await client.from("beta_applications").select("discord,created_at").order("created_at",{ascending:false}).limit(500));
-    if(g!==generation || !isAdmin) return;
-    q("admin-rows").replaceChildren();
-    for(const item of rows){const row=document.createElement("tr"), name=document.createElement("td"), date=document.createElement("td"); name.textContent=item.discord; date.textContent=new Date(item.created_at).toLocaleString("ru-RU"); row.append(name,date); q("admin-rows").append(row);}
-    q("admin-result").textContent=rows.length?"Заявок в списке: "+rows.length:"Пока нет заявок.";
-  }catch{if(g===generation)q("admin-result").textContent="Не удалось загрузить список.";}finally{btn.disabled=false;}
+function adminMessage(text,error=false){q("admin-result").textContent=text;q("admin-result").classList.toggle("error",error);}
+function adminCard(item){
+  const card=document.createElement("article");card.className="admin-application";
+  const info=document.createElement("div"),name=document.createElement("strong"),date=document.createElement("time");
+  name.textContent=item.discord;date.dateTime=item.created_at;date.textContent=new Date(item.created_at).toLocaleString("ru-RU");info.append(name,date);
+  const badge=document.createElement("span");badge.className="beta-status";badge.dataset.status=betaStatus(item.status);badge.textContent=betaLabels[betaStatus(item.status)];
+  const controls=document.createElement("div");controls.className="admin-controls";
+  for(const [status,label] of [["approved","Принять"],["rejected","Отклонить"],["pending","Вернуть на рассмотрение"]]){
+    if(status===item.status)continue;
+    const btn=document.createElement("button");btn.type="button";btn.dataset.action=status;btn.textContent=label;btn.addEventListener("click",()=>changeStatus(item,status,card));controls.append(btn);
+  }
+  card.append(info,badge,controls);return card;
+}
+async function refreshAdmin(notice="") {
+  if(!isAdmin || !currentUser || adminBusy)return;
+  const g=generation,r=++adminRequest,filter=q("admin-filter").value;
+  const active=()=>g===generation&&r===adminRequest&&isAdmin;
+  q("refresh").disabled=true;q("admin-prev").disabled=true;q("admin-next").disabled=true;adminMessage("Загружаем заявки…");
+  try{
+    const membership=check(await client.from("echo_admins").select("user_id").eq("user_id",currentUser.id).maybeSingle());
+    if(!active())return;
+    if(!membership){isAdmin=false;q("admin-rows").replaceChildren();q("admin-panel").hidden=true;return;}
+    const keys=Object.keys(betaLabels);
+    const countResults=await Promise.all(keys.map(status=>client.from("beta_applications").select("user_id",{count:"exact",head:true}).eq("status",status)));
+    if(!active())return;
+    const counts={};keys.forEach((key,i)=>{check(countResults[i]);if(!Number.isInteger(countResults[i].count))throw Error("Missing count");counts[key]=countResults[i].count;});
+    for(const key of keys)q("count-"+key).textContent=String(counts[key]);
+    const total=filter==="all"?Object.values(counts).reduce((a,b)=>a+b,0):counts[filter]??0;
+    const pages=Math.max(1,Math.ceil(total/PAGE_SIZE));adminPage=Math.min(adminPage,pages-1);
+    let query=client.from("beta_applications").select(betaFields);
+    if(filter!=="all")query=query.eq("status",filter);
+    const rows=check(await query.order("created_at",{ascending:false}).order("user_id",{ascending:true}).range(adminPage*PAGE_SIZE,adminPage*PAGE_SIZE+PAGE_SIZE-1));
+    if(!active())return;
+    q("admin-rows").replaceChildren(...rows.map(adminCard));
+    q("admin-page").textContent=(adminPage+1)+" / "+pages;
+    q("admin-prev").disabled=adminPage===0;q("admin-next").disabled=adminPage>=pages-1;
+    adminMessage((notice?notice+" ":"")+(total?"Заявок: "+total:"Заявок нет."));
+  }catch{if(active()){q("admin-rows").replaceChildren();adminMessage("Не удалось загрузить список. Попробуйте обновить.",true);}}
+  finally{if(active())q("refresh").disabled=false;}
+}
+async function changeStatus(item,status,card){
+  if(!isAdmin||!currentUser||adminBusy||!Object.hasOwn(betaLabels,status)||status===item.status)return;
+  const g=generation;
+  adminBusy=true;++adminRequest;q("refresh").disabled=true;q("admin-filter").disabled=true;q("admin-prev").disabled=true;q("admin-next").disabled=true;
+  const controls=Array.from(q("admin-rows").querySelectorAll("button"));controls.forEach(b=>b.disabled=true);
+  let notice="";
+  try{
+    const data=check(await client.from("beta_applications").update({status}).eq("user_id",item.user_id).eq("status",item.status).select(betaFields).maybeSingle());
+    if(!data||data.status!==status)throw Error("No matching update");
+    if(g===generation&&isAdmin){if(data.user_id===currentUser.id)showApplication(data);notice="Статус сохранён.";}
+  }catch{if(g===generation)notice="Не удалось изменить статус. Возможно, заявка уже изменилась или недоступна.";}
+  finally{
+    if(g===generation){adminBusy=false;q("admin-filter").disabled=false;q("refresh").disabled=false;controls.forEach(b=>b.disabled=false);await refreshAdmin(notice);}
+  }
 }
 async function load(session) {
   const g=++generation; loadingUserId=session?.user?.id??null; currentUser=null; isAdmin=false; clearPrivate();
@@ -46,7 +96,7 @@ async function load(session) {
     q("user-id").textContent=user.id;
     q("guest").hidden=true; q("member").hidden=false;
     const [application,admin]=await Promise.all([
-      client.from("beta_applications").select("discord,created_at").eq("user_id",user.id).maybeSingle(),
+      client.from("beta_applications").select(betaFields).eq("user_id",user.id).maybeSingle(),
       client.from("echo_admins").select("user_id").eq("user_id",user.id).maybeSingle()
     ]);
     if(g!==generation)return;
@@ -92,7 +142,7 @@ q("beta-form").addEventListener("submit",async e=>{
   try {
     const result=await client.from("beta_applications").insert({user_id:currentUser.id,discord,consent:true});
     if(result.error&&result.error.code!=="23505")throw result.error;
-    const data=check(await client.from("beta_applications").select("discord,created_at").eq("user_id",currentUser.id).single());
+    const data=check(await client.from("beta_applications").select(betaFields).eq("user_id",currentUser.id).single());
     if(g===generation){showApplication(data);message("Заявка сохранена.");if(isAdmin)refreshAdmin();}
   }catch{if(g===generation)message("Не удалось сохранить заявку. Попробуйте позже.",true);}finally{btn.disabled=false;}
 });
@@ -102,7 +152,15 @@ q("cancel").addEventListener("click",async()=>{
   try{check(await client.from("beta_applications").delete().eq("user_id",currentUser.id));if(g===generation){showApplication(null);message("Заявка отменена.");if(isAdmin)refreshAdmin();}}
   catch{if(g===generation)message("Не удалось отменить заявку.",true);}finally{btn.disabled=false;}
 });
-q("refresh").addEventListener("click",refreshAdmin);
+q("refresh").addEventListener("click",()=>refreshAdmin());
+q("admin-filter").addEventListener("change",()=>{adminPage=0;refreshAdmin();});
+q("admin-prev").addEventListener("click",()=>{if(adminPage>0){adminPage--;refreshAdmin();}});
+q("admin-next").addEventListener("click",()=>{adminPage++;refreshAdmin();});
+q("status-refresh").addEventListener("click",async()=>{
+  if(!client||!currentUser)return;const g=generation,btn=q("status-refresh");btn.disabled=true;
+  try{const data=check(await client.from("beta_applications").select(betaFields).eq("user_id",currentUser.id).maybeSingle());if(g===generation){showApplication(data);q("application-result").textContent="Статус обновлён.";}}
+  catch{if(g===generation)q("application-result").textContent="Не удалось обновить статус.";}finally{btn.disabled=false;}
+});
 async function start(){
   if(!cfg.url||!cfg.publishableKey||!window.supabase){
     q("guest").hidden=false;q("login-submit").disabled=true;
